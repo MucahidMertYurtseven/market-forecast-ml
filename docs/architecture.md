@@ -1,0 +1,180 @@
+# System Architecture
+
+## Overview
+
+`market-forecast-ml` is a three-tier application:
+
+1. **Presentation** — a Flask-served single-page dashboard using vanilla JavaScript and
+   Chart.js.
+2. **Application** — a Flask REST API plus Python modules for Yahoo Finance ingestion,
+   feature engineering, model training and prediction.
+3. **Persistence** — PostgreSQL 16 for assets, OHLCV bars, model metadata and forecasts,
+   plus a Docker volume for joblib model artifacts.
+
+The only external dependency at runtime is Yahoo Finance, accessed through `yfinance`.
+There are no static CSV datasets; every bar is pulled on demand and written to PostgreSQL.
+
+## Container topology
+
+```mermaid
+flowchart LR
+    User[Browser] -->|HTTP :5000| Flask[flask_app\nFlask + Gunicorn]
+    Flask -->|psycopg2\npostgres_db:5432| PG[(postgres_db\nPostgreSQL 16)]
+    Flask -->|HTTPS| Yahoo[(Yahoo Finance)]
+    Flask -->|joblib| Models[(model_artifacts volume)]
+    PG --- Data[(postgres_data volume)]
+
+    subgraph Docker Compose
+        Flask
+        PG
+        Models
+        Data
+    end
+```
+
+- `postgres_db` keeps the original `market_forecast_postgres` container name, credentials,
+  port mapping and `postgres_data` volume.
+- `flask_app` builds from `backend/Dockerfile` using `python:3.11-slim`, runs Gunicorn with
+  two workers and exposes port `5000`.
+- Compose passes `.env` into the Flask container and overrides `DB_HOST` with the service
+  name `postgres_db`.
+- The database schema and seed file are mounted read-only at `/app/database/`, so the app
+  can bootstrap itself on startup.
+- `model_artifacts` persists trained `.pkl` files across container recreation.
+
+## Request flows
+
+### Startup
+
+```mermaid
+sequenceDiagram
+    participant C as Compose
+    participant F as Flask
+    participant P as PostgreSQL
+    C->>P: start postgres_db (healthcheck)
+    P-->>C: healthy
+    C->>F: start flask_app
+    F->>P: apply schema.sql + seed.sql
+    F-->>C: /api/health returns 200
+```
+
+`app._initialize_database()` runs `db.ensure_schema()` once, before Gunicorn forks workers
+(`--preload`). The SQL is idempotent, so restarts are safe.
+
+### Initial page load
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant F as Flask
+    participant P as PostgreSQL
+    B->>F: GET /
+    F-->>B: index.html + CSS + JS + Chart.js
+    B->>F: GET /api/health
+    B->>F: GET /api/assets
+    F->>P: SELECT assets + latest timestamps
+    B->>F: GET /api/market-data/AAPL?timeframe=1d
+    B->>F: GET /api/predictions/AAPL?timeframe=1d
+    F->>P: OHLCV + latest prediction
+    F-->>B: JSON payloads
+```
+
+If no saved data exists yet, the API returns `404` with a clear message and the dashboard
+shows a "run a sync" empty state.
+
+### Sync and train
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant F as Flask
+    participant Y as Yahoo Finance
+    participant P as PostgreSQL
+    participant M as Model volume
+    B->>F: POST /api/sync {symbol, timeframe}
+    F->>P: find/create asset, read last timestamp
+    F->>Y: yfinance download (incremental)
+    Y-->>F: OHLCV rows
+    F->>P: UPSERT bars
+    F->>P: backfill realized returns
+    F->>P: read full history
+    F->>F: build features, chronological split, train RF models
+    F->>M: save classification.pkl / regression.pkl
+    F->>P: INSERT model_runs + UPSERT predictions
+    F-->>B: sync summary, metrics, forecast
+    B->>F: refresh market-data + predictions
+```
+
+A sync can take several seconds to a minute because it downloads data and refits six Random
+Forest fits (three classification + three regression: holdout and final models). The UI
+disables the submit button and shows a spinner during this time.
+
+## Module responsibilities
+
+| File | Responsibility |
+|---|---|
+| `backend/app.py` | Flask routes, JSON serialization, validation/error mapping, dashboard serving |
+| `backend/config.py` | Environment variables, paths, database configuration |
+| `backend/db.py` | psycopg2 connection lifecycle, schema/seed bootstrap |
+| `backend/errors.py` | Domain exceptions with HTTP status codes |
+| `backend/data_loader.py` | yfinance download, cleaning, incremental UPSERT, actual-return backfill |
+| `backend/ml_pipeline.py` | Feature engineering, training, evaluation, artifact persistence, prediction |
+| `backend/templates/index.html` | Dashboard markup |
+| `backend/static/css/style.css` | Responsive dark theme |
+| `backend/static/js/app.js` | API client, KPI/chart/table rendering, form handling |
+| `backend/static/vendor/chart.umd.min.js` | Vendored Chart.js 4 build (offline-friendly) |
+| `database/schema.sql` | Idempotent relational schema |
+| `database/seed.sql` | Idempotent demo assets |
+
+## API layer
+
+All endpoints return JSON. Expected errors use:
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "timeframe must be one of: 1d, 1h."
+  }
+}
+```
+
+| Status | Meaning |
+|---|---|
+| `400` | Invalid symbol, timeframe, limit or request body |
+| `404` | Asset/prediction/data not found |
+| `422` | Not enough bars to train a reliable model |
+| `502` | Yahoo Finance failed or returned unusable data |
+| `503` | Database unavailable (health check) |
+| `500` | Unexpected server error, details only in logs |
+
+SQL is always parameterized. Symbols are validated with a restrictive regex before any
+query. Secrets are read from environment variables, never from source code.
+
+## Storage decisions
+
+- OHLCV prices use `NUMERIC(20,8)` to preserve precision; metrics and model outputs use
+  `DOUBLE PRECISION` for direct compatibility with NumPy/scikit-learn.
+- Times are stored as `TIMESTAMPTZ` in UTC. Daily bars are anchored at midnight UTC using
+  the exchange's local calendar date, so chart labels do not shift by a day.
+- Predictions are unique per `(asset, timeframe, base_timestamp)`. Retraining the same bar
+  updates the forecast; the history table grows as new bars arrive.
+- Model metadata lives in PostgreSQL, while binary artifacts live on a volume. The database
+  remains the source of truth for metrics and predictions.
+
+## Scaling and limitations
+
+- Gunicorn uses two sync workers. Training is CPU-bound; for heavier workloads a job queue
+  (Celery/RQ) would be the next step.
+- `yfinance` is a scraped/unofficial interface and can rate-limit or change shape. The
+  loader retries once and returns a `502` with context instead of silently storing bad rows.
+- The 1-hour history available from Yahoo is limited to roughly 730 days.
+- Each sync retrains from scratch; there is no incremental model updating.
+- The dashboard is intentionally single-user and has no authentication. Do not expose it to
+  the public internet without adding auth, TLS and rate limiting.
+
+## Related documents
+
+- [Database schema](database_schema.md)
+- [ML methodology](ml_methodology.md)
+- [README](../README.md)
