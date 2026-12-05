@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Forecast ML</title>
+  <meta name="description" content="OHLCV time-series dashboard with technical indicators and Random Forest forecasts.">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <div class="page-glow" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Market Forecast ML home">
+        <span class="brand-mark">MF</span>
+        <span class="brand-copy">
+          <strong>Market Forecast ML</strong>
+          <small>OHLCV · Indicators · Random Forest</small>
+        </span>
+      </a>
+      <span id="api-status" class="status-pill status-pending">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="api-status-text">Connecting…</span>
+      </span>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Time-series forecasting dashboard</p>
+          <h1>Forecast the next move.</h1>
+          <p class="hero-lead">
+            Sync daily or hourly Yahoo Finance data, train dual Random Forest models and inspect
+            the next-period direction, expected return and honest holdout metrics.
+          </p>
+        </div>
+
+        <form id="forecast-form" class="control-panel">
+          <label class="field">
+            <span>Symbol</span>
+            <input id="symbol-input" name="symbol" type="text" value="AAPL"
+                   placeholder="AAPL, BTC-USD, THYAO.IS" maxlength="20"
+                   autocomplete="off" spellcheck="false" required>
+          </label>
+          <label class="field">
+            <span>Timeframe</span>
+            <select id="timeframe-select" name="timeframe">
+              <option value="1d">Daily · 1d</option>
+              <option value="1h">Hourly · 1h</option>
+            </select>
+          </label>
+          <button id="sync-button" class="primary-button" type="submit">
+            <span class="button-label">Sync &amp; Forecast</span>
+          </button>
+          <p id="form-status" class="form-status" role="status" aria-live="polite">
+            Ready. Choose an asset and sync data.
+          </p>
+        </form>
+      </section>
+
+      <section class="quick-row" aria-label="Tracked assets">
+        <span class="quick-label">Quick pick</span>
+        <div id="quick-assets" class="quick-assets">
+          <span class="quick-placeholder">Loading assets…</span>
+        </div>
+      </section>
+
+      <section class="kpi-grid" aria-label="Forecast summary">
+        <article class="kpi-card">
+          <span class="kpi-label">Last close</span>
+          <strong id="kpi-price" class="kpi-value">—</strong>
+          <span id="kpi-price-meta" class="kpi-meta">No data loaded</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Forecast direction</span>
+          <strong id="kpi-direction" class="kpi-value">—</strong>
+          <span id="kpi-direction-meta" class="kpi-meta">Awaiting sync</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Confidence</span>
+          <strong id="kpi-confidence" class="kpi-value">—</strong>
+          <span id="kpi-confidence-meta" class="kpi-meta">Predicted-class probability</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Expected move</span>
+          <strong id="kpi-move" class="kpi-value">—</strong>
+          <span id="kpi-move-meta" class="kpi-meta">Regression estimate</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Accuracy</span>
+          <strong id="kpi-accuracy" class="kpi-value">—</strong>
+          <span class="kpi-meta">Classification holdout</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">F1 score</span>
+          <strong id="kpi-f1" class="kpi-value">—</strong>
+          <span class="kpi-meta">Classification holdout</span>
+        </article>
+      </section>
+
+      <div class="content-grid">
+        <section class="panel chart-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Price action</p>
+              <h2 id="chart-title">AAPL · Daily</h2>
+            </div>
+            <div class="legend" aria-hidden="true">
+              <span><i class="legend-line line-close"></i>Close</span>
+              <span><i class="legend-line line-sma"></i>SMA 20</span>
+              <span><i class="legend-line line-ema"></i>EMA 12</span>
+              <span><i class="legend-line line-band"></i>Bollinger</span>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="price-chart" role="img" aria-label="Historical price chart with moving averages"></canvas>
+            <div id="chart-empty" class="empty-state">Run a sync to load price history.</div>
+          </div>
+        </section>
+
+        <aside class="panel metrics-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Model quality</p>
+              <h2>Holdout metrics</h2>
+            </div>
+          </div>
+          <dl class="metric-list">
+            <div><dt>Accuracy</dt><dd id="metric-accuracy">—</dd></div>
+            <div><dt>Precision</dt><dd id="metric-precision">—</dd></div>
+            <div><dt>Recall</dt><dd id="metric-recall">—</dd></div>
+            <div><dt>F1 score</dt><dd id="metric-f1">—</dd></div>
+            <div><dt>RMSE</dt><dd id="metric-rmse">—</dd></div>
+            <div><dt>MAE</dt><dd id="metric-mae">—</dd></div>
+            <div><dt>R²</dt><dd id="metric-r2">—</dd></div>
+          </dl>
+          <div class="metric-footer">
+            <span id="metric-samples">No model run yet</span>
+            <span id="metric-trained">—</span>
+          </div>
+        </aside>
+      </div>
+
+      <section class="panel history-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Audit trail</p>
+            <h2>Recent predictions</h2>
+          </div>
+          <span class="subtle">Actuals fill in after the next bar is synced.</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Base</th>
+                <th>Target</th>
+                <th>Direction</th>
+                <th>Confidence</th>
+                <th>Predicted</th>
+                <th>Actual</th>
+                <th>Created</th>
+              </tr>
+            </thead>
+            <tbody id="history-body">
+              <tr><td colspan="7" class="table-empty">No predictions yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Educational project · Not investment advice.</span>
+      <span>Data source: Yahoo Finance via yfinance</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="alert" hidden></div>
+
+  <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
