@@ -4,3 +4,6 @@ __pycache__/
 .env
 *.pkl
 .DS_Store
+.pytest_cache/
+.coverage
+htmlcov/
