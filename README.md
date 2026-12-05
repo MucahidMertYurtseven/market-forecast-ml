@@ -507,7 +507,7 @@ committed (`.gitignore` excludes `*.pkl`).
 | `502 upstream_data_error` | Yahoo Finance rate-limited or returned no usable rows. Retry later and verify the ticker. |
 | `422 insufficient_data` | Newly listed constituents may have fewer than 300 bars. Use a longer-history symbol or daily timeframe. |
 | `No saved data` in the dashboard | Run **Sync & forecast** first for that symbol/timeframe. |
-| Sync feels slow | Training refits six forests; 1h datasets are large. A 20–60 second wait is normal. |
+| Sync feels slow | Training refits four forests; 1h datasets are large. A 20–60 second wait is normal. |
 | Port 5000 already in use | Stop the conflicting service or change the `flask_app` port mapping. |
 | Port 5432 already in use | Stop the conflicting PostgreSQL instance or change the mapping. |
 | Chart is blank | Confirm `/api/market-data/...` returns rows and the browser console has no errors. Chart.js is vendored locally, so no CDN is required. |

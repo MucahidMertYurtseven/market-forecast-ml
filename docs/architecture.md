@@ -71,8 +71,8 @@ sequenceDiagram
     B->>F: GET /
     F-->>B: index.html + CSS + JS + Chart.js
     B->>F: GET /api/health
-    B->>F: GET /api/assets
-    F->>P: SELECT assets + latest timestamps
+    B->>F: GET /api/universe
+    F-->>B: 100 BIST100 stocks + XU100.IS + quick picks
     B->>F: GET /api/market-data/XU100.IS?timeframe=1d
     B->>F: GET /api/predictions/XU100.IS?timeframe=1d
     F->>P: OHLCV + latest prediction
@@ -105,8 +105,8 @@ sequenceDiagram
     B->>F: refresh market-data + predictions
 ```
 
-A sync can take several seconds to a minute because it downloads data and refits six Random
-Forest fits (three classification + three regression: holdout and final models). The UI
+A sync can take several seconds to a minute because it downloads data and refits four Random
+Forest models (evaluation and final models for both classification and regression). The UI
 disables the submit button and shows a spinner during this time.
 
 ## Module responsibilities

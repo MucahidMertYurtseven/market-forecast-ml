@@ -873,7 +873,7 @@ tbody tr:hover td {
   }
 
   .bottom-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .kpi-grid {
@@ -899,6 +899,10 @@ tbody tr:hover td {
   .footer {
     padding-left: 14px;
     padding-right: 14px;
+  }
+
+  .topbar {
+    flex-wrap: wrap;
   }
 
   .brand-copy small {
