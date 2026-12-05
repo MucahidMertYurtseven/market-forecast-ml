@@ -2,8 +2,8 @@
 
 ## Problem definition
 
-For each asset and timeframe (`1d` or `1h`), the system answers two related questions about
-the next bar:
+For each BIST100 asset and timeframe (`1d` or `1h`), the system answers two related
+questions about the next bar:
 
 1. **Classification** — will the next close be higher or lower?
    - `1` = up (`next_close > close`)
@@ -106,10 +106,38 @@ regularized with limited depth and a minimum leaf size to avoid memorizing noise
 8. Save both refit models with joblib as `SYMBOL_TIMEFRAME_classification.pkl` and
    `SYMBOL_TIMEFRAME_regression.pkl`.
 9. Insert a `model_runs` row with metrics and hyperparameters.
-10. Upsert a `predictions` row for the base bar with `target_timestamp = base + 1 bar`.
+10. Upsert a `predictions` row for the base bar. `target_timestamp` is resolved with the
+    `XIST` session calendar: the next session date for `1d`, or the next observed BIST
+    hourly slot (06:30–14:30 UTC) for `1h`. After the last bar of a session, the target jumps
+    to the next session open. `backfill_actual_changes` later replaces the hint with the
+    real next stored bar.
 
 Minimum requirements: 300 stored bars and at least 120 complete labeled rows. If an asset
 does not meet these thresholds, the API returns `422` with the actual row count.
+
+### Target timestamps
+
+`target_timestamp` is a presentation hint, not a model input. Examples:
+
+- Daily: Friday `2026-12-04` → Monday `2026-12-07` (weekend skipped).
+- Daily: `2025-12-31` → `2026-01-02` (New Year holiday skipped).
+- Hourly: Friday `14:30 UTC` → Monday `06:30 UTC`.
+
+Because the actual bar may differ from the hint, the backfill step rewrites
+`target_timestamp` when the real bar is synced.
+
+### Neutral presentation label
+
+The classifier always produces a raw `predicted_direction`. For the dashboard, the API also
+returns `direction_label`:
+
+```text
+direction_label = "neutral"                      if direction_probability <= 0.52
+                = "up" or "down"                 otherwise
+```
+
+`Neutral` does not change the model target or the stored prediction; it only prevents the UI
+from presenting a near-coin-flip as a confident call.
 
 ### Confidence and probabilities
 

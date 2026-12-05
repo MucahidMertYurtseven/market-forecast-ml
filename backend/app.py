@@ -17,7 +17,15 @@ from data_loader import (
 )
 from db import ensure_schema, get_cursor
 from errors import AppError, NotFoundError, ValidationError
-from ml_pipeline import build_features, train_and_predict
+from market_universe import (
+    BIST100_AS_OF,
+    BIST100_ASSETS,
+    BIST100_QUICK_PICKS,
+    BIST100_QUICK_PICK_SET,
+    BIST100_SYMBOLS,
+    validate_bist100_symbol,
+)
+from ml_pipeline import build_features, direction_label, train_and_predict
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
 
@@ -38,6 +46,7 @@ MARKET_DATA_COLUMNS = [
     "rsi_14",
     "macd",
     "macd_signal",
+    "macd_hist",
 ]
 
 
@@ -79,6 +88,7 @@ def _serialize_asset(row: dict) -> dict:
 
 def _serialize_prediction(row: dict) -> dict:
     direction = int(row["predicted_direction"])
+    confidence = _num(row["direction_probability"])
     actual = row.get("actual_pct_change")
     predicted = float(row["predicted_pct_change"])
     return {
@@ -88,7 +98,10 @@ def _serialize_prediction(row: dict) -> dict:
         "target_timestamp": _iso(row["target_timestamp"]),
         "predicted_direction": direction,
         "direction": "up" if direction == 1 else "down",
-        "direction_probability": _num(row["direction_probability"]),
+        "direction_label": direction_label(
+            direction, confidence if confidence is not None else 0.0
+        ),
+        "direction_probability": confidence,
         "probability_up": _num(row["probability_up"]),
         "predicted_pct_change": predicted,
         "predicted_pct_change_percent": predicted * 100.0,
@@ -176,12 +189,47 @@ def list_assets():
                    (SELECT MAX(o.timestamp) FROM ohlcv_data o
                     WHERE o.asset_id = a.id AND o.timeframe = '1h') AS latest_hourly
             FROM assets a
+            WHERE a.symbol = ANY(%s)
             ORDER BY a.symbol ASC;
-            """
+            """,
+            (list(BIST100_SYMBOLS),),
         )
         rows = cursor.fetchall()
 
     return jsonify({"assets": [_serialize_asset(row) for row in rows]})
+
+
+@app.get("/api/universe")
+def universe():
+    """Return the complete BIST100 allowlist used by the backend."""
+    specs = {asset.symbol: asset for asset in BIST100_ASSETS}
+    assets = []
+    for symbol in BIST100_SYMBOLS:
+        spec = specs[symbol]
+        assets.append(
+            {
+                "symbol": spec.symbol,
+                "name": spec.name,
+                "asset_type": spec.asset_type,
+                "quick_pick": symbol in BIST100_QUICK_PICK_SET,
+                "quick_pick_order": (
+                    BIST100_QUICK_PICKS.index(symbol)
+                    if symbol in BIST100_QUICK_PICK_SET
+                    else None
+                ),
+            }
+        )
+
+    return jsonify(
+        {
+            "as_of": BIST100_AS_OF,
+            "count": len(assets),
+            "stocks": len(assets) - 1,
+            "index": "XU100.IS",
+            "quick_picks": list(BIST100_QUICK_PICKS),
+            "assets": assets,
+        }
+    )
 
 
 @app.post("/api/sync")
@@ -194,7 +242,7 @@ def sync_asset():
     if not symbol:
         raise ValidationError("'symbol' is required.")
 
-    symbol = normalize_symbol(symbol)
+    symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(payload.get("timeframe", "1d"))
 
     sync_result = sync_symbol(symbol, timeframe)
@@ -215,7 +263,7 @@ def sync_asset():
 
 @app.get("/api/market-data/<symbol>")
 def market_data(symbol: str):
-    symbol = normalize_symbol(symbol)
+    symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(request.args.get("timeframe", "1d"))
 
     raw_limit = request.args.get("limit", "365")
@@ -241,6 +289,15 @@ def market_data(symbol: str):
             record[column] = _num(row.get(column))
         records.append(record)
 
+    latest_row = engineered.iloc[-1]
+    latest_indicators = {
+        "as_of": engineered.index[-1].isoformat(),
+        "rsi_14": _num(latest_row.get("rsi_14")),
+        "macd": _num(latest_row.get("macd")),
+        "macd_signal": _num(latest_row.get("macd_signal")),
+        "macd_hist": _num(latest_row.get("macd_hist")),
+    }
+
     latest = _latest_prediction(asset["id"], timeframe)
 
     return jsonify(
@@ -253,6 +310,7 @@ def market_data(symbol: str):
                 "asset_type": asset["asset_type"],
             },
             "count": len(records),
+            "latest_indicators": latest_indicators,
             "data": records,
             "latest_prediction": _serialize_prediction(latest) if latest else None,
         }
@@ -261,7 +319,7 @@ def market_data(symbol: str):
 
 @app.get("/api/predictions/<symbol>")
 def predictions(symbol: str):
-    symbol = normalize_symbol(symbol)
+    symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(request.args.get("timeframe", "1d"))
     asset = _asset_or_404(symbol)
 

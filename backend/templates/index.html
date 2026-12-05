@@ -3,150 +3,225 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Market Forecast ML</title>
-  <meta name="description" content="OHLCV time-series dashboard with technical indicators and Random Forest forecasts.">
+  <title>BIST100 Forecast</title>
+  <meta name="description" content="BIST100 forecasting dashboard with technical indicators and Random Forest models.">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
-  <div class="page-glow" aria-hidden="true"></div>
-
-  <div class="app-shell">
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="Market Forecast ML home">
-        <span class="brand-mark">MF</span>
-        <span class="brand-copy">
-          <strong>Market Forecast ML</strong>
-          <small>OHLCV · Indicators · Random Forest</small>
-        </span>
-      </a>
-      <span id="api-status" class="status-pill status-pending">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span id="api-status-text">Connecting…</span>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="BIST100 Forecast home">
+      <span class="brand-mark" aria-hidden="true">MF</span>
+      <span class="brand-copy">
+        <strong>BIST100 Forecast</strong>
+        <small>Random Forest · Daily &amp; hourly</small>
       </span>
-    </header>
+    </a>
+    <span id="api-status" class="status-pill status-pending">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="api-status-text">Connecting…</span>
+    </span>
+  </header>
 
-    <main>
-      <section class="hero">
-        <div class="hero-copy">
-          <p class="eyebrow">Time-series forecasting dashboard</p>
-          <h1>Forecast the next move.</h1>
-          <p class="hero-lead">
-            Sync daily or hourly Yahoo Finance data, train dual Random Forest models and inspect
-            the next-period direction, expected return and honest holdout metrics.
-          </p>
-        </div>
-
-        <form id="forecast-form" class="control-panel">
-          <label class="field">
-            <span>Symbol</span>
-            <input id="symbol-input" name="symbol" type="text" value="AAPL"
-                   placeholder="AAPL, BTC-USD, THYAO.IS" maxlength="20"
-                   autocomplete="off" spellcheck="false" required>
-          </label>
-          <label class="field">
-            <span>Timeframe</span>
-            <select id="timeframe-select" name="timeframe">
-              <option value="1d">Daily · 1d</option>
-              <option value="1h">Hourly · 1h</option>
-            </select>
-          </label>
-          <button id="sync-button" class="primary-button" type="submit">
-            <span class="button-label">Sync &amp; Forecast</span>
-          </button>
-          <p id="form-status" class="form-status" role="status" aria-live="polite">
-            Ready. Choose an asset and sync data.
-          </p>
-        </form>
-      </section>
-
-      <section class="quick-row" aria-label="Tracked assets">
-        <span class="quick-label">Quick pick</span>
-        <div id="quick-assets" class="quick-assets">
-          <span class="quick-placeholder">Loading assets…</span>
-        </div>
-      </section>
-
-      <section class="kpi-grid" aria-label="Forecast summary">
-        <article class="kpi-card">
-          <span class="kpi-label">Last close</span>
-          <strong id="kpi-price" class="kpi-value">—</strong>
-          <span id="kpi-price-meta" class="kpi-meta">No data loaded</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">Forecast direction</span>
-          <strong id="kpi-direction" class="kpi-value">—</strong>
-          <span id="kpi-direction-meta" class="kpi-meta">Awaiting sync</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">Confidence</span>
-          <strong id="kpi-confidence" class="kpi-value">—</strong>
-          <span id="kpi-confidence-meta" class="kpi-meta">Predicted-class probability</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">Expected move</span>
-          <strong id="kpi-move" class="kpi-value">—</strong>
-          <span id="kpi-move-meta" class="kpi-meta">Regression estimate</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">Accuracy</span>
-          <strong id="kpi-accuracy" class="kpi-value">—</strong>
-          <span class="kpi-meta">Classification holdout</span>
-        </article>
-        <article class="kpi-card">
-          <span class="kpi-label">F1 score</span>
-          <strong id="kpi-f1" class="kpi-value">—</strong>
-          <span class="kpi-meta">Classification holdout</span>
-        </article>
-      </section>
-
-      <div class="content-grid">
-        <section class="panel chart-panel">
-          <div class="panel-heading">
-            <div>
-              <p class="eyebrow">Price action</p>
-              <h2 id="chart-title">AAPL · Daily</h2>
-            </div>
-            <div class="legend" aria-hidden="true">
-              <span><i class="legend-line line-close"></i>Close</span>
-              <span><i class="legend-line line-sma"></i>SMA 20</span>
-              <span><i class="legend-line line-ema"></i>EMA 12</span>
-              <span><i class="legend-line line-band"></i>Bollinger</span>
-            </div>
-          </div>
-          <div class="chart-wrap">
-            <canvas id="price-chart" role="img" aria-label="Historical price chart with moving averages"></canvas>
-            <div id="chart-empty" class="empty-state">Run a sync to load price history.</div>
-          </div>
-        </section>
-
-        <aside class="panel metrics-panel">
-          <div class="panel-heading">
-            <div>
-              <p class="eyebrow">Model quality</p>
-              <h2>Holdout metrics</h2>
-            </div>
-          </div>
-          <dl class="metric-list">
-            <div><dt>Accuracy</dt><dd id="metric-accuracy">—</dd></div>
-            <div><dt>Precision</dt><dd id="metric-precision">—</dd></div>
-            <div><dt>Recall</dt><dd id="metric-recall">—</dd></div>
-            <div><dt>F1 score</dt><dd id="metric-f1">—</dd></div>
-            <div><dt>RMSE</dt><dd id="metric-rmse">—</dd></div>
-            <div><dt>MAE</dt><dd id="metric-mae">—</dd></div>
-            <div><dt>R²</dt><dd id="metric-r2">—</dd></div>
-          </dl>
-          <div class="metric-footer">
-            <span id="metric-samples">No model run yet</span>
-            <span id="metric-trained">—</span>
-          </div>
-        </aside>
+  <main class="app-shell">
+    <section class="control-card" aria-labelledby="controls-title">
+      <div class="control-copy">
+        <h1 id="controls-title">Borsa Istanbul coverage</h1>
+        <p>All 100 current BIST100 constituents plus XU100.IS. Syncing downloads fresh bars, retrains both models and stores a new forecast.</p>
       </div>
 
-      <section class="panel history-panel">
+      <form id="forecast-form" class="control-form">
+        <label class="field symbol-field">
+          <span>Search all 100 BIST100 stocks</span>
+          <input id="symbol-input" name="symbol" type="text" value="XU100.IS"
+                 list="universe-list" placeholder="THYAO.IS or Turkish Airlines"
+                 autocomplete="off" spellcheck="false" maxlength="32" required>
+          <datalist id="universe-list"></datalist>
+        </label>
+
+        <fieldset class="field timeframe-field">
+          <legend>Timeframe</legend>
+          <div class="segmented" role="group" aria-label="Timeframe">
+            <label>
+              <input type="radio" name="timeframe" value="1d" checked>
+              <span>Daily · 1d</span>
+            </label>
+            <label>
+              <input type="radio" name="timeframe" value="1h">
+              <span>Hourly · 1h</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <button id="sync-button" class="primary-button" type="submit">
+          <span class="button-label">Sync &amp; forecast</span>
+        </button>
+        <p id="form-status" class="form-status" role="status" aria-live="polite">
+          Ready. Choose a BIST100 symbol.
+        </p>
+      </form>
+    </section>
+
+    <section class="quick-row" aria-label="Quick pick assets">
+      <span class="quick-label">Quick pick</span>
+      <div id="quick-assets" class="quick-assets">
+        <span class="quick-placeholder">Loading assets…</span>
+      </div>
+    </section>
+
+    <section class="kpi-grid" aria-label="Forecast summary">
+      <article class="kpi-card">
+        <span class="kpi-label">Last close</span>
+        <strong id="kpi-price" class="kpi-value">—</strong>
+        <span id="kpi-price-meta" class="kpi-meta">No data loaded</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Forecast direction</span>
+        <strong id="kpi-direction" class="kpi-value">—</strong>
+        <span id="kpi-direction-meta" class="kpi-meta">Awaiting sync</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Confidence</span>
+        <strong id="kpi-confidence" class="kpi-value">—</strong>
+        <span id="kpi-confidence-meta" class="kpi-meta">Predicted-class probability</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Expected move</span>
+        <strong id="kpi-move" class="kpi-value">—</strong>
+        <span id="kpi-move-meta" class="kpi-meta">Regressor estimate</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Accuracy</span>
+        <strong id="kpi-accuracy" class="kpi-value">—</strong>
+        <span id="kpi-accuracy-meta" class="kpi-meta">Classification holdout</span>
+      </article>
+    </section>
+
+    <p class="model-note">
+      Direction comes from the Random Forest classifier. The expected % change comes from the
+      regressor and can point the other way. Confidence at or below 52% is shown as
+      <strong>Neutral</strong>.
+    </p>
+
+    <section class="indicator-strip" aria-label="Latest technical indicators">
+      <div class="indicator-item rsi-item">
+        <span class="indicator-label">RSI (14)</span>
+        <strong id="indicator-rsi" class="indicator-value">—</strong>
+        <div class="rsi-meter" aria-hidden="true">
+          <span class="rsi-zone rsi-zone-low"></span>
+          <span class="rsi-zone rsi-zone-high"></span>
+          <span class="rsi-tick rsi-tick-30"></span>
+          <span class="rsi-tick rsi-tick-70"></span>
+          <span id="rsi-marker" class="rsi-marker" hidden></span>
+        </div>
+        <span class="indicator-meta">Thresholds 30 / 70</span>
+      </div>
+      <div class="indicator-item">
+        <span class="indicator-label">MACD (12, 26)</span>
+        <strong id="indicator-macd" class="indicator-value">—</strong>
+        <span class="indicator-meta">MACD line</span>
+      </div>
+      <div class="indicator-item">
+        <span class="indicator-label">Signal (9)</span>
+        <strong id="indicator-signal" class="indicator-value">—</strong>
+        <span class="indicator-meta">Signal line</span>
+      </div>
+      <div class="indicator-item">
+        <span class="indicator-label">Histogram</span>
+        <strong id="indicator-hist" class="indicator-value">—</strong>
+        <span class="indicator-meta">MACD − signal</span>
+      </div>
+      <div class="indicator-item indicator-asof">
+        <span class="indicator-label">As of</span>
+        <strong id="indicator-asof" class="indicator-value indicator-date">—</strong>
+        <span class="indicator-meta" id="indicator-source">No saved bars</span>
+      </div>
+    </section>
+
+    <section class="chart-panel" aria-labelledby="chart-title">
+      <div class="panel-heading chart-heading">
+        <div>
+          <p class="eyebrow">Price action</p>
+          <h2 id="chart-title">XU100.IS · Daily</h2>
+        </div>
+        <div class="chart-toolbar">
+          <div class="toggle-group" role="group" aria-label="Price chart type">
+            <button type="button" class="toggle" data-chart-type="candles" aria-pressed="true">Candles</button>
+            <button type="button" class="toggle" data-chart-type="line" aria-pressed="false">Line</button>
+          </div>
+          <div class="toggle-group" role="group" aria-label="Chart overlays">
+            <button type="button" class="toggle" data-overlay="sma20" aria-pressed="true"><i class="dot dot-sma20"></i>SMA 20</button>
+            <button type="button" class="toggle" data-overlay="ema12" aria-pressed="true"><i class="dot dot-ema12"></i>EMA 12</button>
+            <button type="button" class="toggle" data-overlay="sma50" aria-pressed="false"><i class="dot dot-sma50"></i>SMA 50</button>
+            <button type="button" class="toggle" data-overlay="bollinger" aria-pressed="false"><i class="dot dot-band"></i>Bollinger</button>
+            <button type="button" class="toggle" data-overlay="rsi" aria-pressed="true">RSI</button>
+            <button type="button" class="toggle" data-overlay="macd" aria-pressed="false">MACD</button>
+          </div>
+        </div>
+      </div>
+      <p class="chart-note">All chart times are UTC. Toggle panels and overlays; preferences are saved in this browser.</p>
+
+      <div class="chart-stack">
+        <div class="chart-block">
+          <div class="chart-block-head">
+            <h3>Price</h3>
+            <span id="price-range" class="subtle">—</span>
+          </div>
+          <div class="chart-wrap price-wrap">
+            <canvas id="price-chart" role="img" aria-label="Price chart with moving averages"></canvas>
+            <div id="chart-empty" class="empty-state">Run a sync to load price history.</div>
+          </div>
+        </div>
+
+        <div id="rsi-block" class="chart-block">
+          <div class="chart-block-head">
+            <h3>RSI (14)</h3>
+            <span class="subtle">30 / 70 thresholds</span>
+          </div>
+          <div class="chart-wrap mini-wrap">
+            <canvas id="rsi-chart" role="img" aria-label="Relative strength index chart"></canvas>
+          </div>
+        </div>
+
+        <div id="macd-block" class="chart-block" hidden>
+          <div class="chart-block-head">
+            <h3>MACD (12, 26, 9)</h3>
+            <span class="subtle">Macd line · signal · histogram</span>
+          </div>
+          <div class="chart-wrap mini-wrap">
+            <canvas id="macd-chart" role="img" aria-label="MACD chart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="bottom-grid">
+      <section class="panel metrics-panel" aria-labelledby="metrics-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Model quality</p>
+            <h2 id="metrics-title">Holdout metrics</h2>
+          </div>
+        </div>
+        <dl class="metric-list">
+          <div><dt>Accuracy</dt><dd id="metric-accuracy">—</dd></div>
+          <div><dt>Precision</dt><dd id="metric-precision">—</dd></div>
+          <div><dt>Recall</dt><dd id="metric-recall">—</dd></div>
+          <div><dt>F1 score</dt><dd id="metric-f1">—</dd></div>
+          <div><dt>RMSE</dt><dd id="metric-rmse">—</dd></div>
+          <div><dt>MAE</dt><dd id="metric-mae">—</dd></div>
+          <div><dt>R²</dt><dd id="metric-r2">—</dd></div>
+        </dl>
+        <div class="metric-footer">
+          <span id="metric-samples">No model run yet</span>
+          <span id="metric-trained">—</span>
+        </div>
+      </section>
+
+      <section class="panel history-panel" aria-labelledby="history-title">
         <div class="panel-heading">
           <div>
             <p class="eyebrow">Audit trail</p>
-            <h2>Recent predictions</h2>
+            <h2 id="history-title">Recent predictions</h2>
           </div>
           <span class="subtle">Actuals fill in after the next bar is synced.</span>
         </div>
@@ -160,7 +235,7 @@
                 <th>Confidence</th>
                 <th>Predicted</th>
                 <th>Actual</th>
-                <th>Created</th>
+                <th>Created (UTC)</th>
               </tr>
             </thead>
             <tbody id="history-body">
@@ -169,15 +244,13 @@
           </table>
         </div>
       </section>
-    </main>
+    </div>
+  </main>
 
-    <footer class="footer">
-      <span>Educational project · Not investment advice.</span>
-      <span>Data source: Yahoo Finance via yfinance</span>
-    </footer>
-  </div>
-
-  <div id="toast" class="toast" role="alert" hidden></div>
+  <footer class="footer">
+    <span>Educational project · Not investment advice.</span>
+    <span>Data: Yahoo Finance via yfinance · BIST session calendar: exchange-calendars</span>
+  </footer>
 
   <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>

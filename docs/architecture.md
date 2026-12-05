@@ -73,8 +73,8 @@ sequenceDiagram
     B->>F: GET /api/health
     B->>F: GET /api/assets
     F->>P: SELECT assets + latest timestamps
-    B->>F: GET /api/market-data/AAPL?timeframe=1d
-    B->>F: GET /api/predictions/AAPL?timeframe=1d
+    B->>F: GET /api/market-data/XU100.IS?timeframe=1d
+    B->>F: GET /api/predictions/XU100.IS?timeframe=1d
     F->>P: OHLCV + latest prediction
     F-->>B: JSON payloads
 ```
@@ -118,13 +118,15 @@ disables the submit button and shows a spinner during this time.
 | `backend/db.py` | psycopg2 connection lifecycle, schema/seed bootstrap |
 | `backend/errors.py` | Domain exceptions with HTTP status codes |
 | `backend/data_loader.py` | yfinance download, cleaning, incremental UPSERT, actual-return backfill |
+| `backend/market_universe.py` | BIST100 allowlist (100 stocks + `XU100.IS`), names, types and quick picks |
+| `backend/market_calendar.py` | `XIST` session calendar and next daily/hourly target timestamps |
 | `backend/ml_pipeline.py` | Feature engineering, training, evaluation, artifact persistence, prediction |
 | `backend/templates/index.html` | Dashboard markup |
-| `backend/static/css/style.css` | Responsive dark theme |
-| `backend/static/js/app.js` | API client, KPI/chart/table rendering, form handling |
+| `backend/static/css/style.css` | Responsive light theme |
+| `backend/static/js/app.js` | API client, KPI/chart/table rendering, chart toggles, form handling |
 | `backend/static/vendor/chart.umd.min.js` | Vendored Chart.js 4 build (offline-friendly) |
 | `database/schema.sql` | Idempotent relational schema |
-| `database/seed.sql` | Idempotent demo assets |
+| `database/seed.sql` | Idempotent BIST100 quick-pick seed |
 
 ## API layer
 
@@ -148,8 +150,26 @@ All endpoints return JSON. Expected errors use:
 | `503` | Database unavailable (health check) |
 | `500` | Unexpected server error, details only in logs |
 
-SQL is always parameterized. Symbols are validated with a restrictive regex before any
-query. Secrets are read from environment variables, never from source code.
+SQL is always parameterized. Symbols are validated against a static BIST100 allowlist before
+any query. Secrets are read from environment variables, never from source code.
+
+## BIST100 universe and session calendar
+
+- `backend/market_universe.py` is the single source of truth for the allowlist: 100 current
+  BIST100 stocks (as of `2026-12-04`) plus `XU100.IS`. It also defines the nine quick picks.
+- `GET /api/universe` exposes the whole list, including names, types and quick-pick flags.
+- `/api/assets` only returns rows that are both tracked in PostgreSQL and present in the
+  allowlist, so retired demo assets cannot leak into the dashboard.
+- `POST /api/sync` and both read endpoints reject symbols outside the allowlist with
+  `400 validation_error`.
+- New constituents are created on demand on their first sync; only the quick picks are
+  seeded, which keeps the database clean.
+- `backend/market_calendar.py` wraps `exchange-calendars` `XIST`:
+  - daily targets use the next session date anchored at midnight UTC,
+  - hourly targets use the observed 06:30–14:30 UTC bar slots and jump to the next session
+    open after the last bar,
+  - if the calendar lookup fails, a one-day/one-hour fallback keeps the prediction usable.
+- `backfill_actual_changes` later replaces the target hint with the real next stored bar.
 
 ## Storage decisions
 

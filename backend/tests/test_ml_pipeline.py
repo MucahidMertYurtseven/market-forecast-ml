@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from ml_pipeline import BASE_FEATURES, build_features, get_feature_columns
+from ml_pipeline import BASE_FEATURES, build_features, direction_label, get_feature_columns
 
 
 def make_ohlcv(rows: int = 400, seed: int = 7) -> pd.DataFrame:
@@ -83,3 +83,21 @@ def test_intraday_features_are_added_for_hourly_timeframe():
     for column in ("hour_sin", "hour_cos", "dow_sin", "dow_cos"):
         assert column in engineered.columns
     assert set(get_feature_columns("1h")) > set(get_feature_columns("1d"))
+
+
+def test_macd_histogram_is_exposed_for_the_api():
+    engineered = build_features(make_ohlcv(), "1d")
+    assert "macd_hist" in engineered.columns
+    expected = engineered["macd"] - engineered["macd_signal"]
+    pd.testing.assert_series_equal(
+        engineered["macd_hist"],
+        expected,
+        check_names=False,
+    )
+
+
+def test_direction_label_marks_low_confidence_as_neutral():
+    assert direction_label(1, 0.52) == "neutral"
+    assert direction_label(0, 0.51) == "neutral"
+    assert direction_label(1, 0.53) == "up"
+    assert direction_label(0, 0.80) == "down"

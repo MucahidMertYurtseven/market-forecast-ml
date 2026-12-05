@@ -14,6 +14,7 @@ from psycopg2.extras import RealDictCursor, execute_values
 from config import SUPPORTED_TIMEFRAMES
 from db import get_connection, get_cursor
 from errors import DataNotFoundError, NotFoundError, UpstreamDataError, ValidationError
+from market_universe import get_asset_spec, validate_bist100_symbol
 
 logger = logging.getLogger(__name__)
 
@@ -144,13 +145,17 @@ def _get_or_create_asset(cursor, symbol: str) -> dict:
     if asset:
         return asset
 
+    spec = get_asset_spec(symbol)
+    if spec is None:
+        raise ValidationError(f"{symbol} is not part of the current BIST100 universe.")
+
     cursor.execute(
         """
         INSERT INTO assets (symbol, name, asset_type)
         VALUES (%s, %s, %s)
         RETURNING id, symbol, name, asset_type;
         """,
-        (symbol, symbol, infer_asset_type(symbol)),
+        (spec.symbol, spec.name, spec.asset_type),
     )
     return cursor.fetchone()
 
@@ -204,6 +209,7 @@ def load_ohlcv_frame(asset_id: int, timeframe: str, limit: int | None = None) ->
 
 def load_ohlcv(symbol: str, timeframe: str, limit: int | None = None) -> tuple[dict, pd.DataFrame]:
     """Resolve an asset by ticker and load its OHLCV frame."""
+    symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(timeframe)
     asset = get_asset_by_symbol(symbol)
     if asset is None:
@@ -299,8 +305,8 @@ def _latest_timestamp(cursor, asset_id: int, timeframe: str):
 
 
 def sync_symbol(symbol: str, timeframe: str) -> dict:
-    """Fetch missing bars for a symbol/timeframe and upsert them into PostgreSQL."""
-    symbol = normalize_symbol(symbol)
+    """Fetch missing bars for a BIST100 symbol and upsert them into PostgreSQL."""
+    symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(timeframe)
 
     with get_cursor(commit=True) as cursor:
@@ -362,7 +368,7 @@ def sync_symbol(symbol: str, timeframe: str) -> dict:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Sync Yahoo Finance OHLCV data into PostgreSQL.")
-    parser.add_argument("--symbol", required=True, help="Ticker, e.g. AAPL or BTC-USD")
+    parser.add_argument("--symbol", required=True, help="BIST100 ticker, e.g. THYAO.IS or XU100.IS")
     parser.add_argument("--timeframe", default="1d", choices=SUPPORTED_TIMEFRAMES)
     return parser
 

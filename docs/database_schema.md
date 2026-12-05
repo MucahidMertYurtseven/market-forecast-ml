@@ -80,13 +80,15 @@ Tracks every ticker the system knows about.
 | Column | Type | Notes |
 |---|---|---|
 | `id` | `BIGSERIAL` | Primary key |
-| `symbol` | `VARCHAR(32)` | `UNIQUE`, stored upper-case (`AAPL`, `BTC-USD`, `THYAO.IS`) |
+| `symbol` | `VARCHAR(32)` | `UNIQUE`, stored upper-case (`THYAO.IS`, `XU100.IS`) |
 | `name` | `VARCHAR(255)` | Display name |
 | `asset_type` | `VARCHAR(20)` | `stock`, `crypto`, `commodity`, `index`, `etf`, `forex`, `other` |
 | `created_at` | `TIMESTAMPTZ` | Defaults to `NOW()` |
 
-The application seeds four demo assets with `ON CONFLICT (symbol) DO NOTHING`:
-`AAPL`, `BTC-USD`, `THYAO.IS`, and `GC=F` (see [`database/seed.sql`](../database/seed.sql)).
+The application seeds the nine BIST100 quick-pick assets with `ON CONFLICT (symbol) DO
+NOTHING` (see [`database/seed.sql`](../database/seed.sql)). The remaining 91 stocks in the
+current BIST100 allowlist are created on demand the first time they are synced. The same
+seed also removes retired `AAPL`, `BTC-USD` and `GC=F` demo rows if they still exist.
 
 ### `ohlcv_data`
 
@@ -99,7 +101,7 @@ Stores one row per asset, timeframe and bar.
 | `timeframe` | `VARCHAR(4)` | `1d` or `1h` (CHECK constraint) |
 | `timestamp` | `TIMESTAMPTZ` | UTC bar time; daily bars are anchored at midnight UTC |
 | `open`, `high`, `low`, `close` | `NUMERIC(20,8)` | Adjusted OHLC prices (`auto_adjust=True`) |
-| `volume` | `NUMERIC(24,4)` | Nullable; crypto volumes can be fractional |
+| `volume` | `NUMERIC(24,4)` | Nullable; BIST volumes can be large |
 
 Constraints and indexes:
 
@@ -157,7 +159,7 @@ Stores the next-period forecast and, once the next bar exists, its realized retu
 | `asset_id` | `BIGINT` | FK → `assets.id`, `ON DELETE CASCADE` |
 | `timeframe` | `VARCHAR(4)` | `1d` or `1h` |
 | `base_timestamp` | `TIMESTAMPTZ` | Last complete bar used for the forecast |
-| `target_timestamp` | `TIMESTAMPTZ` | Expected next bar (corrected to the actual next bar when known) |
+| `target_timestamp` | `TIMESTAMPTZ` | Expected next BIST session/bar (corrected to the actual next bar when known) |
 | `predicted_direction` | `SMALLINT` | `1` = up, `0` = down |
 | `direction_probability` | `DOUBLE PRECISION` | Probability of the predicted class (confidence) |
 | `probability_up` | `DOUBLE PRECISION` | Class-1 probability, independent of the chosen direction |
@@ -194,7 +196,7 @@ Latest prediction with model metrics:
 SELECT p.*, m.accuracy, m.f1_score, m.rmse
 FROM predictions p
 JOIN model_runs m ON m.id = p.model_run_id
-WHERE p.asset_id = (SELECT id FROM assets WHERE symbol = 'AAPL')
+WHERE p.asset_id = (SELECT id FROM assets WHERE symbol = 'THYAO.IS')
   AND p.timeframe = '1d'
 ORDER BY p.created_at DESC
 LIMIT 1;

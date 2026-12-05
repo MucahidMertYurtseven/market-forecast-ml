@@ -4,7 +4,7 @@ import argparse
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import joblib
@@ -26,11 +26,12 @@ from config import MODEL_DIR
 from data_loader import (
     get_asset_by_symbol,
     load_ohlcv_frame,
-    normalize_symbol,
     validate_timeframe,
 )
 from db import get_cursor
 from errors import InsufficientDataError, NotFoundError
+from market_calendar import next_target_timestamp
+from market_universe import validate_bist100_symbol
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,15 @@ MIN_HISTORY_ROWS = 300
 MIN_TRAIN_ROWS = 120
 TRAIN_RATIO = 0.80
 RANDOM_STATE = 42
+NEUTRAL_CONFIDENCE_MAX = 0.52
+
+
+def direction_label(direction: int, confidence: float) -> str:
+    """Map the raw classifier direction to the label shown in the dashboard."""
+    if confidence <= NEUTRAL_CONFIDENCE_MAX:
+        return "neutral"
+    return "up" if int(direction) == 1 else "down"
+
 
 CLASSIFIER_PARAMS = {
     "n_estimators": 300,
@@ -86,8 +96,6 @@ BASE_FEATURES = [
 ]
 
 INTRADAY_FEATURES = ["hour_sin", "hour_cos", "dow_sin", "dow_cos"]
-
-TARGET_DELTA = {"1d": timedelta(days=1), "1h": timedelta(hours=1)}
 
 
 def get_feature_columns(timeframe: str) -> list[str]:
@@ -146,6 +154,7 @@ def build_features(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
     macd_hist = macd - macd_signal
     data["macd"] = macd
     data["macd_signal"] = macd_signal
+    data["macd_hist"] = macd_hist
     data["macd_norm"] = macd / close
     data["macd_signal_norm"] = macd_signal / close
     data["macd_hist_norm"] = macd_hist / close
@@ -345,7 +354,7 @@ def _persist_results(
 
 def train_and_predict(symbol: str, timeframe: str) -> dict:
     """Train classification/regression models and persist the next-period forecast."""
-    symbol = normalize_symbol(symbol)
+    symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(timeframe)
 
     asset = get_asset_by_symbol(symbol)
@@ -418,7 +427,12 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
         float(probabilities[class_list.index(direction)]) if direction in class_list else float(max(probabilities))
     )
     predicted_pct_change = float(final_regressor.predict(latest_values)[0])
-    target_timestamp = base_timestamp + TARGET_DELTA[timeframe]
+    target_timestamp = next_target_timestamp(
+        symbol,
+        timeframe,
+        base_timestamp,
+        frame=frame,
+    )
 
     model_dir = Path(MODEL_DIR)
     classifier_path = _save_artifact(
@@ -487,6 +501,7 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
             "target_timestamp": target_timestamp.isoformat(),
             "predicted_direction": direction,
             "direction": "up" if direction == 1 else "down",
+            "direction_label": direction_label(direction, direction_probability),
             "direction_probability": direction_probability,
             "probability_up": probability_up,
             "predicted_pct_change": predicted_pct_change,
@@ -509,7 +524,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Train Random Forest models and persist a forecast."
     )
-    parser.add_argument("--symbol", required=True, help="Ticker, e.g. AAPL or BTC-USD")
+    parser.add_argument("--symbol", required=True, help="BIST100 ticker, e.g. THYAO.IS or XU100.IS")
     parser.add_argument("--timeframe", default="1d", choices=("1d", "1h"))
     return parser
 
