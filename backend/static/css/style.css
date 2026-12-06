@@ -1,18 +1,18 @@
 :root {
-  --bg: #000000;
-  --surface: #0c0c0e;
-  --surface-muted: #09090b;
-  --surface-raised: #141418;
-  --border: #1f1f23;
-  --border-strong: #2c2c32;
-  --text: #f4f4f5;
+  --bg: #111215;
+  --surface: #17191e;
+  --surface-muted: #17191e;
+  --surface-raised: #1d2026;
+  --border: #22252c;
+  --border-strong: #2f333b;
+  --text: #e4e4e7;
   --muted: #a1a1aa;
   --faint: #71717a;
   --faintest: #52525b;
-  --accent: #f4f4f5;
-  --accent-ink: #000000;
-  --up: #22c55e;
-  --down: #ef4444;
+  --accent: #e4e4e7;
+  --accent-ink: #111215;
+  --up: #34d399;
+  --down: #f87171;
   --neutral: #71717a;
   --radius-lg: 20px;
   --radius-md: 14px;
@@ -81,7 +81,7 @@ body {
 }
 
 .brand:hover {
-  color: #ffffff;
+  color: #f0f0f2;
 }
 
 .user-menu {
@@ -220,7 +220,7 @@ h2 {
 
 .symbol-search input:focus {
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 3px rgba(244, 244, 245, 0.05);
+  box-shadow: 0 0 0 3px rgba(228, 228, 231, 0.07);
 }
 
 /* Autocomplete */
@@ -335,22 +335,6 @@ h2 {
   margin-left: auto;
 }
 
-.pill {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  height: 30px;
-  padding: 0 13px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  color: var(--faint);
-  font-size: 0.64rem;
-  font-weight: 650;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
 .primary-button {
   display: inline-flex;
   align-items: center;
@@ -370,7 +354,7 @@ h2 {
 }
 
 .primary-button:hover:not(:disabled) {
-  background: #ffffff;
+  background: #f0f0f2;
 }
 
 .primary-button:disabled {
@@ -652,7 +636,7 @@ h2 {
 
 #stock-filter:focus {
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 3px rgba(244, 244, 245, 0.05);
+  box-shadow: 0 0 0 3px rgba(228, 228, 231, 0.07);
 }
 
 .stock-list {
@@ -942,7 +926,7 @@ tbody tr:hover td {
 
 .auth-field input:focus {
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 3px rgba(244, 244, 245, 0.05);
+  box-shadow: 0 0 0 3px rgba(228, 228, 231, 0.07);
 }
 
 .auth-form .primary-button {
@@ -983,9 +967,9 @@ tbody tr:hover td {
 .symbol-search input:-webkit-autofill,
 .symbol-search input:-webkit-autofill:hover,
 .symbol-search input:-webkit-autofill:focus {
-  box-shadow: 0 0 0 1000px #141418 inset;
-  -webkit-text-fill-color: #f4f4f5;
-  caret-color: #f4f4f5;
+  box-shadow: 0 0 0 1000px #17191e inset;
+  -webkit-text-fill-color: #e4e4e7;
+  caret-color: #e4e4e7;
   transition: background-color 9999s ease-out 0s;
 }
 
