@@ -1,6 +1,8 @@
 import numpy as np
 import pandas as pd
+import pytest
 
+from errors import ValidationError
 from ml_pipeline import BASE_FEATURES, build_features, direction_label, get_feature_columns
 
 
@@ -73,19 +75,13 @@ def test_features_do_not_use_future_rows():
     )
 
 
-def test_intraday_features_are_added_for_hourly_timeframe():
+def test_hourly_timeframe_is_rejected():
     frame = make_ohlcv(rows=320)
-    hourly_index = pd.date_range("2024-01-01", periods=320, freq="h", tz="UTC")
-    frame.index = hourly_index
-
-    engineered = build_features(frame, "1h")
-
-    for column in ("hour_sin", "hour_cos", "dow_sin", "dow_cos"):
-        assert column in engineered.columns
-    assert set(get_feature_columns("1h")) > set(get_feature_columns("1d"))
+    with pytest.raises(ValidationError):
+        build_features(frame, "1h")
 
 
-def test_macd_histogram_is_exposed_for_the_api():
+def test_macd_histogram_is_built_for_features():
     engineered = build_features(make_ohlcv(), "1d")
     assert "macd_hist" in engineered.columns
     expected = engineered["macd"] - engineered["macd_signal"]

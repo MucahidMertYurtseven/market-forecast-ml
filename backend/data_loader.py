@@ -19,8 +19,8 @@ from market_universe import get_asset_spec, validate_bist100_symbol
 logger = logging.getLogger(__name__)
 
 OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
-FULL_PERIODS = {"1d": "10y", "1h": "730d"}
-SYNC_OVERLAP = {"1d": timedelta(days=7), "1h": timedelta(days=3)}
+FULL_PERIODS = {"1d": "10y"}
+SYNC_OVERLAP = {"1d": timedelta(days=7)}
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9^=.\-]{1,20}$")
 
 CRYPTO_QUOTES = ("-USD", "-EUR", "-GBP", "-TRY", "-BTC", "-ETH")
@@ -129,8 +129,6 @@ def fetch_ohlcv(symbol: str, timeframe: str, start: datetime | None = None) -> p
         # Keep the exchange's calendar date and anchor it at midnight UTC.
         local_dates = pd.Index(frame.index.date)
         frame.index = pd.to_datetime(local_dates, utc=True)
-    else:
-        frame.index = pd.to_datetime(frame.index, utc=True)
 
     frame.index.name = "timestamp"
     return frame

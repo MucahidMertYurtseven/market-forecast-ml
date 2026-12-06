@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS ohlcv_data (
     low         NUMERIC(20, 8) NOT NULL,
     close       NUMERIC(20, 8) NOT NULL,
     volume      NUMERIC(24, 4),
-    CONSTRAINT ohlcv_timeframe_check CHECK (timeframe IN ('1d', '1h')),
+    CONSTRAINT ohlcv_timeframe_check CHECK (timeframe IN ('1d')),
     CONSTRAINT ohlcv_bar_unique UNIQUE (asset_id, timeframe, timestamp),
     CONSTRAINT ohlcv_high_low_check CHECK (high >= low)
 );
@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS model_runs (
     classification_model_path   TEXT,
     regression_model_path       TEXT,
     trained_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT model_runs_timeframe_check CHECK (timeframe IN ('1d', '1h'))
+    CONSTRAINT model_runs_timeframe_check CHECK (timeframe IN ('1d'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_model_runs_asset_timeframe_trained
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS predictions (
     predicted_pct_change    DOUBLE PRECISION NOT NULL,
     actual_pct_change       DOUBLE PRECISION,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT predictions_timeframe_check CHECK (timeframe IN ('1d', '1h')),
+    CONSTRAINT predictions_timeframe_check CHECK (timeframe IN ('1d')),
     CONSTRAINT predictions_direction_check CHECK (predicted_direction IN (0, 1)),
     CONSTRAINT predictions_probability_check CHECK (
         direction_probability >= 0 AND direction_probability <= 1
@@ -79,3 +79,54 @@ CREATE TABLE IF NOT EXISTS predictions (
 
 CREATE INDEX IF NOT EXISTS idx_predictions_asset_timeframe_created
     ON predictions (asset_id, timeframe, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS users (
+    id              BIGSERIAL PRIMARY KEY,
+    username        VARCHAR(32) NOT NULL UNIQUE,
+    password_hash   TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_watchlist (
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    symbol      VARCHAR(32) NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, symbol)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_watchlist_user_created
+    ON user_watchlist (user_id, created_at);
+
+-- Hourly forecasting was removed. Purge old hourly rows, then tighten the
+-- timeframe constraints so the database can only store daily bars.
+DELETE FROM predictions WHERE timeframe = '1h';
+DELETE FROM model_runs WHERE timeframe = '1h';
+DELETE FROM ohlcv_data WHERE timeframe = '1h';
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ohlcv_timeframe_check'
+          AND pg_get_constraintdef(oid) LIKE '%1h%'
+    ) THEN
+        ALTER TABLE ohlcv_data DROP CONSTRAINT ohlcv_timeframe_check;
+        ALTER TABLE ohlcv_data ADD CONSTRAINT ohlcv_timeframe_check CHECK (timeframe IN ('1d'));
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'model_runs_timeframe_check'
+          AND pg_get_constraintdef(oid) LIKE '%1h%'
+    ) THEN
+        ALTER TABLE model_runs DROP CONSTRAINT model_runs_timeframe_check;
+        ALTER TABLE model_runs ADD CONSTRAINT model_runs_timeframe_check CHECK (timeframe IN ('1d'));
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'predictions_timeframe_check'
+          AND pg_get_constraintdef(oid) LIKE '%1h%'
+    ) THEN
+        ALTER TABLE predictions DROP CONSTRAINT predictions_timeframe_check;
+        ALTER TABLE predictions ADD CONSTRAINT predictions_timeframe_check CHECK (timeframe IN ('1d'));
+    END IF;
+END $$;

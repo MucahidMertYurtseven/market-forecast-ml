@@ -2,18 +2,16 @@
   "use strict";
 
   const PREFS_KEY = "bist100-forecast-prefs";
-  const WATCHLIST_KEY = "bist100-watchlist";
   const DEFAULT_PREFS = {
     chartType: "candles",
   };
 
   const state = {
     symbol: "XU100.IS",
-    timeframe: "1d",
     universe: [],
     rows: [],
     prefs: loadPrefs(),
-    watchlist: loadWatchlist(),
+    watchlist: [],
     charts: { price: null },
     loading: false,
   };
@@ -24,8 +22,6 @@
     universeList: document.getElementById("universe-list"),
     syncButton: document.getElementById("sync-button"),
     formStatus: document.getElementById("form-status"),
-    apiStatus: document.getElementById("api-status"),
-    apiStatusText: document.getElementById("api-status-text"),
     watchlistChips: document.getElementById("watchlist-chips"),
     watchlistCount: document.getElementById("watchlist-count"),
     stockFilter: document.getElementById("stock-filter"),
@@ -42,22 +38,11 @@
     kpiConfidenceMeta: document.getElementById("kpi-confidence-meta"),
     kpiAccuracy: document.getElementById("kpi-accuracy"),
     kpiAccuracyMeta: document.getElementById("kpi-accuracy-meta"),
-    indicatorRsi: document.getElementById("indicator-rsi"),
-    indicatorMacd: document.getElementById("indicator-macd"),
-    indicatorSignal: document.getElementById("indicator-signal"),
-    indicatorHist: document.getElementById("indicator-hist"),
-    indicatorAsof: document.getElementById("indicator-asof"),
-    indicatorSource: document.getElementById("indicator-source"),
   };
 
   const priceFormatter = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 4,
-  });
-
-  const indicatorFormatter = new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 3,
   });
 
   const dailyFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -77,22 +62,11 @@
     timeZone: "UTC",
   });
 
-  const hourlyFormatter = new Intl.DateTimeFormat("en-GB", {
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  });
-
   const UP_COLOR = "#26a69a";
   const DOWN_COLOR = "#ef5350";
   const ACCENT = "#e6e8eb";
   const BOOKMARK_SVG =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"></path></svg>';
-
-  const timeframeLabel = (timeframe) => (timeframe === "1h" ? "Hourly" : "Daily");
 
   function loadPrefs() {
     try {
@@ -111,31 +85,10 @@
     }
   }
 
-  function loadWatchlist() {
-    try {
-      const stored = JSON.parse(window.localStorage.getItem(WATCHLIST_KEY) || "[]");
-      if (!Array.isArray(stored)) return [];
-      return [...new Set(stored.filter((symbol) => typeof symbol === "string"))];
-    } catch {
-      return [];
-    }
-  }
-
-  function saveWatchlist() {
-    try {
-      window.localStorage.setItem(WATCHLIST_KEY, JSON.stringify(state.watchlist));
-    } catch {
-      /* Storage may be unavailable; the watchlist then lasts for the session. */
-    }
-  }
-
   const isNumber = (value) =>
     value !== null && value !== undefined && !Number.isNaN(Number(value));
 
   const formatPrice = (value) => (isNumber(value) ? priceFormatter.format(Number(value)) : "—");
-
-  const formatIndicator = (value) =>
-    isNumber(value) ? indicatorFormatter.format(Number(value)) : "—";
 
   const formatPercent = (value, digits = 1) =>
     isNumber(value) ? `${Number(value).toFixed(digits)}%` : "—";
@@ -158,21 +111,13 @@
   const formatTarget = (value) => {
     if (!value) return "—";
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "—";
-    return state.timeframe === "1h" ? dateTimeFormatter.format(date) : dailyFormatter.format(date);
+    return Number.isNaN(date.getTime()) ? "—" : dailyFormatter.format(date);
   };
 
   const formatChartLabel = (value) => {
     if (!value) return "";
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "";
-    return state.timeframe === "1h" ? hourlyFormatter.format(date) : dailyFormatter.format(date);
-  };
-
-  const setText = (node, text, className = null) => {
-    if (!node) return;
-    node.textContent = text;
-    if (className !== null) node.className = className;
+    return Number.isNaN(date.getTime()) ? "" : dailyFormatter.format(date);
   };
 
   const setKpi = (node, text, tone = "") => {
@@ -180,11 +125,6 @@
     node.textContent = text;
     node.className = `kpi-value${tone ? ` ${tone}` : ""}`;
   };
-
-  function setStatus(kind, text) {
-    el.apiStatus.className = `status-pill status-${kind}`;
-    el.apiStatusText.textContent = text;
-  }
 
   function setFormStatus(message, tone = "info") {
     el.formStatus.textContent = message;
@@ -201,7 +141,7 @@
   }
 
   function setChartTitle() {
-    el.chartTitle.textContent = `${state.symbol} · ${timeframeLabel(state.timeframe)}`;
+    el.chartTitle.textContent = `${state.symbol} · Daily`;
   }
 
   function syncToggleState() {
@@ -222,6 +162,12 @@
       payload = null;
     }
 
+    if (response.status === 401) {
+      const next = encodeURIComponent(window.location.pathname);
+      window.location.assign(`/login?next=${next}`);
+      throw new Error("Login required.");
+    }
+
     if (!response.ok) {
       const message = payload?.error?.message || `Request failed with status ${response.status}.`;
       const error = new Error(message);
@@ -235,15 +181,25 @@
 
   const isFavorite = (symbol) => state.watchlist.includes(symbol);
 
-  function toggleFavorite(symbol) {
-    if (isFavorite(symbol)) {
-      state.watchlist = state.watchlist.filter((item) => item !== symbol);
-    } else {
-      state.watchlist = [...state.watchlist, symbol];
+  async function toggleFavorite(symbol) {
+    const active = isFavorite(symbol);
+    try {
+      const payload = await api(
+        active ? `/api/watchlist/${encodeURIComponent(symbol)}` : "/api/watchlist",
+        active
+          ? { method: "DELETE" }
+          : {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ symbol }),
+            }
+      );
+      state.watchlist = Array.isArray(payload?.symbols) ? payload.symbols : [];
+      renderWatchlist();
+      renderStockList();
+    } catch (error) {
+      setFormStatus(error.message, "error");
     }
-    saveWatchlist();
-    renderWatchlist();
-    renderStockList();
   }
 
   function renderWatchlist() {
@@ -377,7 +333,6 @@
     el.kpiPriceMeta.textContent = "No data loaded";
     el.chartEmpty.hidden = false;
     el.chartEmpty.textContent = message;
-    resetIndicators();
   }
 
   function resetForecastPanel() {
@@ -386,7 +341,7 @@
     setKpi(el.kpiConfidence, "—");
     el.kpiConfidenceMeta.textContent = "Neutral at or below 55%";
     setKpi(el.kpiAccuracy, "—");
-    el.kpiAccuracyMeta.textContent = "Classifier holdout";
+    el.kpiAccuracyMeta.textContent = "Test accuracy";
 
     el.historyBody.replaceChildren();
     const row = document.createElement("tr");
@@ -398,34 +353,10 @@
     el.historyBody.appendChild(row);
   }
 
-  function resetIndicators() {
-    setText(el.indicatorRsi, "—");
-    setText(el.indicatorMacd, "—");
-    setText(el.indicatorSignal, "—");
-    setText(el.indicatorHist, "—");
-    setText(el.indicatorAsof, "—");
-    el.indicatorSource.textContent = "No saved bars";
-  }
-
-  function updateIndicators(indicators, latestRow) {
-    const rsi = indicators.rsi_14 ?? latestRow?.rsi_14;
-    const macd = indicators.macd ?? latestRow?.macd;
-    const signal = indicators.macd_signal ?? latestRow?.macd_signal;
-    const hist = indicators.macd_hist ?? latestRow?.macd_hist;
-    const asOf = indicators.as_of ?? latestRow?.timestamp;
-
-    setText(el.indicatorRsi, formatIndicator(rsi));
-    setText(el.indicatorMacd, formatIndicator(macd));
-    setText(el.indicatorSignal, formatIndicator(signal));
-    setText(el.indicatorHist, formatIndicator(hist));
-    setText(el.indicatorAsof, formatTarget(asOf));
-    el.indicatorSource.textContent = `${state.symbol} · ${timeframeLabel(state.timeframe)}`;
-  }
-
   function renderMarket(market) {
     const rows = market.data || [];
     if (!rows.length) {
-      resetMarketPanel("No saved bars for this symbol and timeframe.");
+      resetMarketPanel("No saved bars for this symbol.");
       return;
     }
 
@@ -433,10 +364,9 @@
     const latest = rows[rows.length - 1];
 
     setKpi(el.kpiPrice, formatPrice(latest.close));
-    el.kpiPriceMeta.textContent = `${market.asset.name} · ${timeframeLabel(market.timeframe)} · ${formatShortDate(latest.timestamp)}`;
+    el.kpiPriceMeta.textContent = `${market.asset.name} · Daily · ${formatShortDate(latest.timestamp)}`;
     el.chartEmpty.hidden = true;
 
-    updateIndicators(market.latest_indicators || {}, latest);
     renderCharts();
   }
 
@@ -463,7 +393,7 @@
     el.kpiConfidenceMeta.textContent = "Neutral at or below 55%";
 
     setKpi(el.kpiAccuracy, formatPctOrDash(metrics.accuracy));
-    el.kpiAccuracyMeta.textContent = "Classifier holdout";
+    el.kpiAccuracyMeta.textContent = "Test accuracy";
 
     renderHistory(forecast.history || []);
   }
@@ -685,6 +615,17 @@
     }
   }
 
+  async function loadWatchlist() {
+    try {
+      const payload = await api("/api/watchlist");
+      state.watchlist = Array.isArray(payload?.symbols) ? payload.symbols : [];
+    } catch {
+      state.watchlist = [];
+    }
+    renderWatchlist();
+    renderStockList();
+  }
+
   function resolveSymbolInput(raw) {
     const value = raw.trim();
     if (!value) return "";
@@ -703,6 +644,8 @@
     if (state.loading) return;
     state.symbol = symbol;
     el.symbolInput.value = symbol;
+    const browse = document.querySelector(".browse-panel");
+    if (browse) browse.open = false;
     markActive();
     setChartTitle();
     setFormStatus(`Showing saved data for ${symbol}. Sync to refresh.`, "info");
@@ -711,18 +654,17 @@
 
   async function refresh({ silent = false } = {}) {
     const symbol = state.symbol;
-    const timeframe = state.timeframe;
     setChartTitle();
 
     const [marketResult, forecastResult] = await Promise.allSettled([
-      api(`/api/market-data/${encodeURIComponent(symbol)}?timeframe=${timeframe}&limit=365`),
-      api(`/api/predictions/${encodeURIComponent(symbol)}?timeframe=${timeframe}`),
+      api(`/api/market-data/${encodeURIComponent(symbol)}?limit=365`),
+      api(`/api/predictions/${encodeURIComponent(symbol)}`),
     ]);
 
     if (marketResult.status === "fulfilled") {
       renderMarket(marketResult.value);
     } else {
-      resetMarketPanel(`No saved ${timeframe} data for ${symbol}. Run a sync to create it.`);
+      resetMarketPanel(`No saved data for ${symbol}. Run a sync to create it.`);
     }
 
     if (forecastResult.status === "fulfilled") {
@@ -744,22 +686,9 @@
       }
     } else if (failure && failure.status === 404) {
       setFormStatus(
-        `No saved ${timeframe} data for ${symbol}. Use "Sync & forecast" to download it.`,
+        `No saved data for ${symbol}. Use "Sync & forecast" to download it.`,
         "info"
       );
-    }
-  }
-
-  async function checkHealth() {
-    try {
-      const health = await api("/api/health");
-      if (health.status === "ok") {
-        setStatus("online", "API · Database connected");
-      } else {
-        setStatus("degraded", "API · Database unavailable");
-      }
-    } catch {
-      setStatus("offline", "API offline");
     }
   }
 
@@ -773,25 +702,23 @@
       return;
     }
 
-    const timeframe = document.querySelector('input[name="timeframe"]:checked')?.value || "1d";
     state.symbol = symbol;
-    state.timeframe = timeframe;
     el.symbolInput.value = symbol;
     markActive();
     setChartTitle();
     setLoading(true);
-    setFormStatus(`Syncing ${symbol} (${timeframe}) and training the Random Forest classifier…`, "working");
+    setFormStatus(`Syncing ${symbol} and training the Random Forest classifier…`, "working");
 
     try {
       const result = await api("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol, timeframe }),
+        body: JSON.stringify({ symbol }),
       });
 
       const rows = result.sync?.rows_upserted ?? 0;
       setFormStatus(
-        `Synced ${rows} bar${rows === 1 ? "" : "s"} and trained the ${timeframe} model for ${symbol}.`,
+        `Synced ${rows} bar${rows === 1 ? "" : "s"} and trained the daily model for ${symbol}.`,
         "success"
       );
       await refresh({ silent: false });
@@ -805,15 +732,6 @@
   el.form.addEventListener("submit", handleSubmit);
   el.stockFilter.addEventListener("input", renderStockList);
 
-  for (const input of document.querySelectorAll('input[name="timeframe"]')) {
-    input.addEventListener("change", () => {
-      if (state.loading) return;
-      state.timeframe = input.value;
-      setChartTitle();
-      refresh({ silent: true });
-    });
-  }
-
   for (const button of document.querySelectorAll("[data-chart-type]")) {
     button.addEventListener("click", () => {
       state.prefs.chartType = button.dataset.chartType;
@@ -825,8 +743,8 @@
 
   document.addEventListener("DOMContentLoaded", async () => {
     syncToggleState();
-    await checkHealth();
     await loadUniverse();
+    await loadWatchlist();
     await refresh({ silent: true });
   });
 })();

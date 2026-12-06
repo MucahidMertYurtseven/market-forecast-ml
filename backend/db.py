@@ -48,8 +48,29 @@ def execute_sql_file(path) -> None:
         conn.close()
 
 
+DEMO_USERNAME = "demo"
+DEMO_PASSWORD = "demo123"
+
+
+def ensure_demo_user() -> None:
+    """Create the demo account used for quick local testing."""
+    from werkzeug.security import generate_password_hash
+
+    with get_cursor(commit=True) as cursor:
+        cursor.execute("SELECT id FROM users WHERE username = %s;", (DEMO_USERNAME,))
+        if cursor.fetchone() is not None:
+            return
+        cursor.execute(
+            "INSERT INTO users (username, password_hash) VALUES (%s, %s) "
+            "ON CONFLICT (username) DO NOTHING;",
+            (DEMO_USERNAME, generate_password_hash(DEMO_PASSWORD)),
+        )
+    logger.info("Created demo user '%s'.", DEMO_USERNAME)
+
+
 def ensure_schema(include_seed: bool = True) -> None:
     """Create tables/indexes if missing and seed starter assets idempotently."""
     execute_sql_file(SCHEMA_PATH)
     if include_seed and SEED_PATH.exists():
         execute_sql_file(SEED_PATH)
+    ensure_demo_user()

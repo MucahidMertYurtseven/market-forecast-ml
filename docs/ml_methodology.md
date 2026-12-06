@@ -2,30 +2,31 @@
 
 ## Problem definition
 
-For each BIST100 asset and timeframe (`1d` or `1h`), the system answers two related
-questions about the next bar:
+For each BIST100 asset, the system answers two related questions about the next daily close:
 
 1. **Classification** — will the next close be higher or lower?
    - `1` = up (`next_close > close`)
    - `0` = down or flat (`next_close <= close`)
 2. **Regression** — what will the next close-to-close percentage change be?
 
-Both models use the same leakage-free feature matrix and the same chronological split.
+Both models use the same leakage-free feature matrix and the same chronological split. The
+dashboard is **direction-only**: it shows the classifier's direction, confidence and
+accuracy. The regressor is trained and persisted as an internal diagnostic, but its output
+is not displayed.
 
 ## Data pipeline
 
-1. **Download** — `yfinance.download` with `interval=timeframe`, `auto_adjust=True`.
-   - Daily history: up to 10 years.
-   - Hourly history: up to 730 days (Yahoo limitation).
-   - Incremental sync starts a few days before the last stored bar and upserts the overlap.
+1. **Download** — `yfinance.download` with `interval="1d"`, `auto_adjust=True`, up to 10
+   years of history. Incremental sync starts a few days before the last stored bar and
+   upserts the overlap.
 2. **Clean** —
    - Flatten yfinance's optional `MultiIndex` columns.
    - Coerce OHLCV columns to numeric.
    - Drop rows with missing OHLC, non-positive closes, or duplicate timestamps.
    - Fill missing volume with `0`.
-   - Daily bars: keep the exchange calendar date and anchor it at `00:00 UTC`.
-   - Hourly bars: convert the index to UTC.
+   - Keep the exchange calendar date and anchor it at `00:00 UTC`.
 3. **Store** — one row per `(asset_id, timeframe, timestamp)` with a unique constraint.
+   Only `1d` bars are accepted.
 
 ## Feature engineering
 
@@ -44,11 +45,10 @@ are no negative shifts in the feature matrix.
 | Volatility | `atr_pct`, `volatility_5`, `volatility_20` | ATR(14)/close and rolling std of 1-bar returns |
 | Volume | `volume_change`, `volume_sma_20_ratio` | Volume change and volume / 20-bar average |
 | Candle shape | `hl_range`, `co_change` | `(high-low)/close`, `(close-open)/open` |
-| Intraday time | `hour_sin`, `hour_cos`, `dow_sin`, `dow_cos` | Cyclical hour/day-of-week encoding (1h only) |
 
 Normalizing price-level indicators by close keeps the feature distribution comparable over
-long histories and across assets with very different price scales. Raw SMA/EMA/Bollinger
-values are retained only for chart display, not as model inputs.
+long histories and across assets with very different price scales. The raw SMA/EMA/Bollinger
+values are not exposed by the chart API; they exist only inside the feature matrix.
 
 The first ~50 rows have incomplete warm-up windows and are dropped before training.
 
@@ -74,7 +74,7 @@ forecast. Targets are never included in the feature set.
 
 ## Models
 
-Two scikit-learn Random Forest estimators are trained per asset/timeframe:
+Two scikit-learn Random Forest estimators are trained per asset:
 
 | Task | Estimator | Key hyperparameters |
 |---|---|---|
@@ -93,7 +93,7 @@ regularized with limited depth and a minimum leaf size to avoid memorizing noise
 
 ## Training and forecasting workflow
 
-1. Read all stored bars for the asset/timeframe.
+1. Read all stored daily bars for the asset.
 2. Build features and drop rows with missing features or target values.
 3. Sort chronologically and split 80/20 without shuffling.
 4. Fit evaluation models on the training portion and score them on the untouched holdout.
@@ -102,14 +102,12 @@ regularized with limited depth and a minimum leaf size to avoid memorizing noise
 6. Build the feature row for the latest bar.
 7. Predict:
    - direction and class probabilities from the classifier,
-   - expected return from the regressor.
-8. Save both refit models with joblib as `SYMBOL_TIMEFRAME_classification.pkl` and
-   `SYMBOL_TIMEFRAME_regression.pkl`.
+   - expected return from the regressor (diagnostic only).
+8. Save both refit models with joblib as `SYMBOL_1d_classification.pkl` and
+   `SYMBOL_1d_regression.pkl`.
 9. Insert a `model_runs` row with metrics and hyperparameters.
-10. Upsert a `predictions` row for the base bar. `target_timestamp` is resolved with the
-    `XIST` session calendar: the next session date for `1d`, or the next observed BIST
-    hourly slot (06:30–14:30 UTC) for `1h`. After the last bar of a session, the target jumps
-    to the next session open. `backfill_actual_changes` later replaces the hint with the
+10. Upsert a `predictions` row for the base bar. `target_timestamp` is the next weekday
+    anchored at midnight UTC. `backfill_actual_changes` later replaces the hint with the
     real next stored bar.
 
 Minimum requirements: 300 stored bars and at least 120 complete labeled rows. If an asset
@@ -117,13 +115,16 @@ does not meet these thresholds, the API returns `422` with the actual row count.
 
 ### Target timestamps
 
-`target_timestamp` is a presentation hint, not a model input. Examples:
+`target_timestamp` is a presentation hint, not a model input. Standard Python `datetime`
+skips Saturday and Sunday:
 
-- Daily: Friday `2026-12-04` → Monday `2026-12-07` (weekend skipped).
-- Daily: `2025-12-31` → `2026-01-02` (New Year holiday skipped).
-- Hourly: Friday `14:30 UTC` → Monday `06:30 UTC`.
+- Friday `2026-12-04` → Monday `2026-12-07`.
+- Saturday `2026-12-05` → Monday `2026-12-07`.
+- Sunday `2026-12-06` → Monday `2026-12-07`.
+- Monday `2026-12-07` → Tuesday `2026-12-08`.
 
-Because the actual bar may differ from the hint, the backfill step rewrites
+Exchange holidays are intentionally **not** modelled. For example, `2025-12-31` becomes
+`2026-01-01`. Because the actual bar may differ from the hint, the backfill step rewrites
 `target_timestamp` when the real bar is synced.
 
 ### Neutral presentation label
@@ -151,9 +152,9 @@ a guarantee of correctness; it reflects the forest's vote distribution.
 ### Direction vs expected return
 
 Direction and percentage change come from two independent models. They can disagree: a
-classifier can lean "down" while the regressor predicts a small positive return. Both are
-reported as-is rather than forcing artificial consistency. This is a known limitation of
-two-target modeling and is useful to discuss in the project report.
+classifier can lean "down" while the regressor predicts a small positive return. The
+dashboard ignores the regressor and reports the classifier direction only. This keeps the
+student-facing UI simple and avoids implying a price target.
 
 ## Evaluation metrics
 
@@ -164,15 +165,15 @@ Classification:
 - **Recall** — of actual up moves, how many were found.
 - **F1-score** — harmonic mean of precision and recall.
 
-Regression:
+Regression diagnostics (stored in the database, not shown in the dashboard):
 
 - **RMSE** — root mean squared error of the return estimate (decimal return units).
 - **MAE** — mean absolute error (more robust to large misses).
 - **R²** — fraction of return variance explained; can be negative when the model is worse
   than predicting the mean.
 
-Metrics are stored per run in `model_runs` and returned by
-`GET /api/predictions/<symbol>?timeframe=...`.
+Classification metrics are stored per run in `model_runs` and returned by
+`GET /api/predictions/<symbol>`.
 
 ## Interpreting results honestly
 
@@ -194,8 +195,8 @@ Metrics are stored per run in `model_runs` and returned by
 - Hyperparameters and the ordered feature list are stored in `model_runs` as JSONB.
 - Models are saved as joblib bundles containing the estimator, feature list, symbol,
   timeframe, task and save timestamp.
-- `pytest` covers feature/target construction, leakage prevention, symbol validation and API
-  validation paths.
+- `pytest` covers feature/target construction, leakage prevention, weekday targets, auth,
+  symbol validation and API validation paths.
 
 ## Possible extensions
 

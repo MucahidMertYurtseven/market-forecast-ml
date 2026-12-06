@@ -4,12 +4,12 @@
 
 `market-forecast-ml` is a three-tier application:
 
-1. **Presentation** — a Flask-served single-page dashboard using vanilla JavaScript and
-   Chart.js.
+1. **Presentation** — Flask-served pages using vanilla JavaScript and Chart.js: a
+   login-protected dashboard plus `/login` and `/register`.
 2. **Application** — a Flask REST API plus Python modules for Yahoo Finance ingestion,
    feature engineering, model training and prediction.
-3. **Persistence** — PostgreSQL 16 for assets, OHLCV bars, model metadata and forecasts,
-   plus a Docker volume for joblib model artifacts.
+3. **Persistence** — PostgreSQL 16 for users, watchlists, assets, OHLCV bars, model
+   metadata and forecasts, plus a Docker volume for joblib model artifacts.
 
 The only external dependency at runtime is Yahoo Finance, accessed through `yfinance`.
 There are no static CSV datasets; every bar is pulled on demand and written to PostgreSQL.
@@ -55,11 +55,39 @@ sequenceDiagram
     P-->>C: healthy
     C->>F: start flask_app
     F->>P: apply schema.sql + seed.sql
+    F->>P: ensure demo user (ON CONFLICT DO NOTHING)
     F-->>C: /api/health returns 200
 ```
 
 `app._initialize_database()` runs `db.ensure_schema()` once, before Gunicorn forks workers
-(`--preload`). The SQL is idempotent, so restarts are safe.
+(`--preload`). The SQL is idempotent, so restarts are safe. The same bootstrap purges any
+leftover hourly rows and tightens the `timeframe` constraints to `1d`.
+
+### Authentication
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant F as Flask
+    participant P as PostgreSQL
+    B->>F: GET /
+    F-->>B: 302 /login?next=/
+    B->>F: POST /login (username, password)
+    F->>P: SELECT user by username
+    P-->>F: password_hash
+    F->>F: check_password_hash
+    F-->>B: Set-Cookie session + 302 /
+    B->>F: GET / with session cookie
+    F-->>B: dashboard HTML
+```
+
+- `backend/auth.py` wraps `werkzeug.security` and owns the `users` / `user_watchlist`
+  queries.
+- `login_required` redirects anonymous HTML requests to `/login` and returns `401` JSON for
+  `/api/*`.
+- The session stores only `user_id` and `username`. Passwords are never stored in the
+  session.
+- `/api/health` remains public for container health checks.
 
 ### Initial page load
 
@@ -68,13 +96,15 @@ sequenceDiagram
     participant B as Browser
     participant F as Flask
     participant P as PostgreSQL
-    B->>F: GET /
+    B->>F: GET / (session cookie)
     F-->>B: index.html + CSS + JS + Chart.js
-    B->>F: GET /api/health
     B->>F: GET /api/universe
-    F-->>B: 100 BIST100 stocks + XU100.IS for search and watchlist
-    B->>F: GET /api/market-data/XU100.IS?timeframe=1d
-    B->>F: GET /api/predictions/XU100.IS?timeframe=1d
+    F-->>B: 100 BIST100 stocks + XU100.IS
+    B->>F: GET /api/watchlist
+    F->>P: user_watchlist for the session user
+    F-->>B: saved symbols
+    B->>F: GET /api/market-data/XU100.IS?limit=365
+    B->>F: GET /api/predictions/XU100.IS
     F->>P: OHLCV + latest prediction
     F-->>B: JSON payloads
 ```
@@ -91,9 +121,9 @@ sequenceDiagram
     participant Y as Yahoo Finance
     participant P as PostgreSQL
     participant M as Model volume
-    B->>F: POST /api/sync {symbol, timeframe}
+    B->>F: POST /api/sync {symbol}
     F->>P: find/create asset, read last timestamp
-    F->>Y: yfinance download (incremental)
+    F->>Y: yfinance download (incremental, 1d)
     Y-->>F: OHLCV rows
     F->>P: UPSERT bars
     F->>P: backfill realized returns
@@ -113,20 +143,23 @@ disables the submit button and shows a spinner during this time.
 
 | File | Responsibility |
 |---|---|
-| `backend/app.py` | Flask routes, JSON serialization, validation/error mapping, dashboard serving |
+| `backend/app.py` | Flask routes, auth pages, JSON serialization, validation/error mapping |
+| `backend/auth.py` | Password hashing, user lookup, session helpers, watchlist queries |
 | `backend/config.py` | Environment variables, paths, database configuration |
-| `backend/db.py` | psycopg2 connection lifecycle, schema/seed bootstrap |
+| `backend/db.py` | psycopg2 connection lifecycle, schema/seed/demo-user bootstrap |
 | `backend/errors.py` | Domain exceptions with HTTP status codes |
 | `backend/data_loader.py` | yfinance download, cleaning, incremental UPSERT, actual-return backfill |
-| `backend/market_universe.py` | BIST100 allowlist (100 stocks + `XU100.IS`), names, types and quick picks |
-| `backend/market_calendar.py` | `XIST` session calendar and next daily/hourly target timestamps |
+| `backend/market_universe.py` | BIST100 allowlist (100 stocks + `XU100.IS`), names and types |
+| `backend/market_calendar.py` | Next weekday target timestamps (weekends only) |
 | `backend/ml_pipeline.py` | Feature engineering, training, evaluation, artifact persistence, prediction |
 | `backend/templates/index.html` | Dashboard markup |
-| `backend/static/css/style.css` | Responsive dark theme |
-| `backend/static/js/app.js` | API client, KPI/chart/table rendering, chart toggles, form handling |
+| `backend/templates/login.html` | Sign-in page |
+| `backend/templates/register.html` | Registration page |
+| `backend/static/css/style.css` | Responsive dark theme and auth card styling |
+| `backend/static/js/app.js` | API client, KPI/chart/table rendering, watchlist, form handling |
 | `backend/static/vendor/chart.umd.min.js` | Vendored Chart.js 4 build (offline-friendly) |
 | `database/schema.sql` | Idempotent relational schema |
-| `database/seed.sql` | Idempotent BIST100 quick-pick seed |
+| `database/seed.sql` | Idempotent starter asset seed |
 
 ## API layer
 
@@ -136,7 +169,7 @@ All endpoints return JSON. Expected errors use:
 {
   "error": {
     "code": "validation_error",
-    "message": "timeframe must be one of: 1d, 1h."
+    "message": "timeframe must be one of: 1d."
   }
 }
 ```
@@ -144,6 +177,7 @@ All endpoints return JSON. Expected errors use:
 | Status | Meaning |
 |---|---|
 | `400` | Invalid symbol, timeframe, limit or request body |
+| `401` | Login required for an API route |
 | `404` | Asset/prediction/data not found |
 | `422` | Not enough bars to train a reliable model |
 | `502` | Yahoo Finance failed or returned unusable data |
@@ -153,23 +187,23 @@ All endpoints return JSON. Expected errors use:
 SQL is always parameterized. Symbols are validated against a static BIST100 allowlist before
 any query. Secrets are read from environment variables, never from source code.
 
-## BIST100 universe and session calendar
+## BIST100 universe and target dates
 
 - `backend/market_universe.py` is the single source of truth for the allowlist: 100 current
-  BIST100 stocks (as of `2026-12-04`) plus `XU100.IS`. It also defines the nine quick picks.
-- `GET /api/universe` exposes the whole list, including names, types and quick-pick flags.
+  BIST100 stocks (as of `2026-12-04`) plus `XU100.IS`.
+- `GET /api/universe` exposes the whole list with names and types.
 - `/api/assets` only returns rows that are both tracked in PostgreSQL and present in the
   allowlist, so retired demo assets cannot leak into the dashboard.
 - `POST /api/sync` and both read endpoints reject symbols outside the allowlist with
   `400 validation_error`.
-- New constituents are created on demand on their first sync; only the quick picks are
+- New constituents are created on demand on their first sync; only nine starter assets are
   seeded, which keeps the database clean.
-- `backend/market_calendar.py` wraps `exchange-calendars` `XIST`:
-  - daily targets use the next session date anchored at midnight UTC,
-  - hourly targets use the observed 06:30–14:30 UTC bar slots and jump to the next session
-    open after the last bar,
-  - if the calendar lookup fails, a one-day/one-hour fallback keeps the prediction usable.
-- `backfill_actual_changes` later replaces the target hint with the real next stored bar.
+- `backend/market_calendar.py` uses standard `datetime`:
+  - daily targets are the next weekday anchored at midnight UTC,
+  - Saturday and Sunday are skipped,
+  - exchange holidays are intentionally not modelled; `backfill_actual_changes` later
+    replaces the hint with the real next stored bar.
+- Only daily (`1d`) data is accepted. Hourly rows and endpoints were removed.
 
 ## Storage decisions
 
@@ -181,6 +215,8 @@ any query. Secrets are read from environment variables, never from source code.
   updates the forecast; the history table grows as new bars arrive.
 - Model metadata lives in PostgreSQL, while binary artifacts live on a volume. The database
   remains the source of truth for metrics and predictions.
+- `users` stores only password hashes. `user_watchlist` is keyed by `(user_id, symbol)` and
+  cascades on user deletion.
 
 ## Scaling and limitations
 
@@ -188,10 +224,11 @@ any query. Secrets are read from environment variables, never from source code.
   (Celery/RQ) would be the next step.
 - `yfinance` is a scraped/unofficial interface and can rate-limit or change shape. The
   loader retries once and returns a `502` with context instead of silently storing bad rows.
-- The 1-hour history available from Yahoo is limited to roughly 730 days.
 - Each sync retrains from scratch; there is no incremental model updating.
-- The dashboard is intentionally single-user and has no authentication. Do not expose it to
-  the public internet without adding auth, TLS and rate limiting.
+- CSRF tokens are not implemented. This is acceptable for a local student project but should
+  be added with Flask-WTF before public deployment.
+- The regression model is still trained for diagnostics, but the dashboard is direction-only
+  and does not display expected returns.
 
 ## Related documents
 

@@ -2,7 +2,6 @@ from market_universe import (
     BIST100_AS_OF,
     BIST100_ASSETS,
     BIST100_INDEX,
-    BIST100_QUICK_PICKS,
     BIST100_STOCKS,
     BIST100_SYMBOLS,
     get_asset_spec,
@@ -25,13 +24,6 @@ def test_all_stock_symbols_are_bist_tickers_with_metadata():
         assert stock.asset_type == "stock"
         assert stock.name
         assert get_asset_spec(stock.symbol) == stock
-
-
-def test_quick_picks_are_a_curated_subset_in_a_stable_order():
-    assert len(BIST100_QUICK_PICKS) == 9
-    assert BIST100_QUICK_PICKS[0] == "XU100.IS"
-    assert len(set(BIST100_QUICK_PICKS)) == 9
-    assert set(BIST100_QUICK_PICKS) <= set(BIST100_SYMBOLS)
 
 
 def test_asset_specs_cover_known_new_and_liquid_names():

@@ -4,8 +4,7 @@
 -- Remove the retired non-BIST demo assets (cascades to their bars and predictions).
 DELETE FROM assets WHERE symbol IN ('AAPL', 'BTC-USD', 'GC=F');
 
--- Seed only the dashboard quick picks. The remaining BIST100 constituents are
--- created on demand the first time they are synced.
+-- Seed a small starter set for demos and smoke tests.
 INSERT INTO assets (symbol, name, asset_type) VALUES
     ('XU100.IS', 'BIST 100 Index',   'index'),
     ('ASELS.IS', 'Aselsan',          'stock'),

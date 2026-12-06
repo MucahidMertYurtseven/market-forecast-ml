@@ -1,8 +1,17 @@
 import pytest
 
-from data_loader import infer_asset_type, normalize_symbol
+from data_loader import infer_asset_type, normalize_symbol, validate_timeframe
 from errors import ValidationError
 from market_universe import validate_bist100_symbol
+
+
+def test_validate_timeframe_accepts_daily():
+    assert validate_timeframe("1d") == "1d"
+
+
+def test_validate_timeframe_rejects_hourly():
+    with pytest.raises(ValidationError):
+        validate_timeframe("1h")
 
 
 @pytest.mark.parametrize(

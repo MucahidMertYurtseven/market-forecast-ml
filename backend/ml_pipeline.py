@@ -95,12 +95,7 @@ BASE_FEATURES = [
     "co_change",
 ]
 
-INTRADAY_FEATURES = ["hour_sin", "hour_cos", "dow_sin", "dow_cos"]
-
-
-def get_feature_columns(timeframe: str) -> list[str]:
-    if timeframe == "1h":
-        return BASE_FEATURES + INTRADAY_FEATURES
+def get_feature_columns(timeframe: str = "1d") -> list[str]:
     return list(BASE_FEATURES)
 
 
@@ -195,15 +190,6 @@ def build_features(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
 
     data["hl_range"] = (high - low) / close
     data["co_change"] = (close - open_price) / open_price.replace(0.0, np.nan)
-
-    if timeframe == "1h":
-        timestamps = pd.to_datetime(data.index, utc=True)
-        hour = timestamps.hour.to_numpy()
-        day_of_week = timestamps.day_of_week.to_numpy()
-        data["hour_sin"] = np.sin(2.0 * np.pi * hour / 24.0)
-        data["hour_cos"] = np.cos(2.0 * np.pi * hour / 24.0)
-        data["dow_sin"] = np.sin(2.0 * np.pi * day_of_week / 7.0)
-        data["dow_cos"] = np.cos(2.0 * np.pi * day_of_week / 7.0)
 
     next_close = close.shift(-1)
     data["target_pct_change"] = (next_close / close) - 1.0
@@ -497,6 +483,7 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
         },
         "prediction": {
             "id": prediction["id"],
+            "model_run_id": model_run["id"],
             "base_timestamp": base_timestamp.isoformat(),
             "target_timestamp": target_timestamp.isoformat(),
             "predicted_direction": direction,
@@ -525,7 +512,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Train Random Forest models and persist a forecast."
     )
     parser.add_argument("--symbol", required=True, help="BIST100 ticker, e.g. THYAO.IS or XU100.IS")
-    parser.add_argument("--timeframe", default="1d", choices=("1d", "1h"))
+    parser.add_argument("--timeframe", default="1d", choices=("1d",))
     return parser
 
 

@@ -3,11 +3,23 @@
 import logging
 import math
 import os
+import re
 from datetime import datetime, timezone
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
+from auth import (
+    add_to_watchlist,
+    create_user,
+    current_user,
+    get_user_by_username,
+    get_watchlist,
+    login_required,
+    remove_from_watchlist,
+    verify_password,
+)
+from config import SECRET_KEY
 from data_loader import (
     get_asset_by_symbol,
     load_ohlcv_frame,
@@ -20,34 +32,22 @@ from errors import AppError, NotFoundError, ValidationError
 from market_universe import (
     BIST100_AS_OF,
     BIST100_ASSETS,
-    BIST100_QUICK_PICKS,
-    BIST100_QUICK_PICK_SET,
     BIST100_SYMBOLS,
     validate_bist100_symbol,
 )
-from ml_pipeline import build_features, direction_label, train_and_predict
+from ml_pipeline import direction_label, train_and_predict
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.config["JSON_SORT_KEYS"] = False
+app.config["SECRET_KEY"] = SECRET_KEY
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
-MARKET_DATA_COLUMNS = [
-    "open",
-    "high",
-    "low",
-    "close",
-    "volume",
-    "sma_20",
-    "sma_50",
-    "ema_12",
-    "bb_upper",
-    "bb_lower",
-    "rsi_14",
-    "macd",
-    "macd_signal",
-    "macd_hist",
-]
+MARKET_DATA_COLUMNS = ["open", "high", "low", "close", "volume"]
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,32}$")
+MIN_PASSWORD_LENGTH = 6
 
 
 def _iso(value):
@@ -79,18 +79,13 @@ def _serialize_asset(row: dict) -> dict:
         "name": row["name"],
         "asset_type": row["asset_type"],
         "created_at": _iso(row.get("created_at")),
-        "latest_timestamps": {
-            "1d": _iso(row.get("latest_daily")),
-            "1h": _iso(row.get("latest_hourly")),
-        },
+        "latest_timestamp": _iso(row.get("latest_daily")),
     }
 
 
 def _serialize_prediction(row: dict) -> dict:
     direction = int(row["predicted_direction"])
     confidence = _num(row["direction_probability"])
-    actual = row.get("actual_pct_change")
-    predicted = float(row["predicted_pct_change"])
     return {
         "id": row["id"],
         "model_run_id": row["model_run_id"],
@@ -103,10 +98,6 @@ def _serialize_prediction(row: dict) -> dict:
         ),
         "direction_probability": confidence,
         "probability_up": _num(row["probability_up"]),
-        "predicted_pct_change": predicted,
-        "predicted_pct_change_percent": predicted * 100.0,
-        "actual_pct_change": _num(actual),
-        "actual_pct_change_percent": _num(actual) * 100.0 if actual is not None else None,
         "created_at": _iso(row["created_at"]),
     }
 
@@ -116,12 +107,6 @@ def _serialize_metrics(row: dict) -> dict:
         "model_run_id": row.get("run_id"),
         "algorithm": row["algorithm"],
         "accuracy": _num(row.get("accuracy")),
-        "precision": _num(row.get("precision_score")),
-        "recall": _num(row.get("recall_score")),
-        "f1_score": _num(row.get("f1_score")),
-        "rmse": _num(row.get("rmse")),
-        "mae": _num(row.get("mae")),
-        "r2_score": _num(row.get("r2_score")),
         "train_samples": row.get("train_samples"),
         "test_samples": row.get("test_samples"),
         "trained_at": _iso(row.get("trained_at")),
@@ -149,8 +134,97 @@ def _latest_prediction(asset_id: int, timeframe: str) -> dict | None:
 
 
 @app.get("/")
+@login_required
 def index():
-    return render_template("index.html")
+    return render_template("index.html", username=session["username"])
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if current_user() is not None:
+        return redirect(url_for("index"))
+
+    error = None
+    next_url = request.values.get("next", "")
+    if request.method == "POST":
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+        user = get_user_by_username(username) if username else None
+        if user is not None and verify_password(user["password_hash"], password):
+            session.clear()
+            session["user_id"] = user["id"]
+            session["username"] = user["username"]
+            target = (
+                next_url
+                if next_url.startswith("/")
+                and not next_url.startswith("//")
+                and "\\" not in next_url
+                else url_for("index")
+            )
+            return redirect(target)
+        error = "Invalid username or password."
+
+    return render_template("login.html", error=error, next=next_url)
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if current_user() is not None:
+        return redirect(url_for("index"))
+
+    error = None
+    if request.method == "POST":
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+        confirm_password = request.form.get("confirm_password") or ""
+
+        if not USERNAME_PATTERN.fullmatch(username):
+            error = "Username must be 3-32 characters using letters, digits or underscores."
+        elif len(password) < MIN_PASSWORD_LENGTH:
+            error = f"Password must be at least {MIN_PASSWORD_LENGTH} characters."
+        elif password != confirm_password:
+            error = "Passwords do not match."
+        elif get_user_by_username(username) is not None:
+            error = "That username is already taken."
+        else:
+            user = create_user(username, password)
+            session.clear()
+            session["user_id"] = user["id"]
+            session["username"] = user["username"]
+            return redirect(url_for("index"))
+
+    return render_template("register.html", error=error)
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.get("/api/watchlist")
+@login_required
+def watchlist():
+    return jsonify({"symbols": get_watchlist(current_user()["id"])})
+
+
+@app.post("/api/watchlist")
+@login_required
+def watchlist_add():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not payload.get("symbol"):
+        raise ValidationError("'symbol' is required.")
+    user_id = current_user()["id"]
+    add_to_watchlist(user_id, payload["symbol"])
+    return jsonify({"symbols": get_watchlist(user_id)})
+
+
+@app.delete("/api/watchlist/<symbol>")
+@login_required
+def watchlist_remove(symbol: str):
+    user_id = current_user()["id"]
+    remove_from_watchlist(user_id, symbol)
+    return jsonify({"symbols": get_watchlist(user_id)})
 
 
 @app.get("/api/health")
@@ -179,15 +253,14 @@ def health():
 
 
 @app.get("/api/assets")
+@login_required
 def list_assets():
     with get_cursor() as cursor:
         cursor.execute(
             """
             SELECT a.id, a.symbol, a.name, a.asset_type, a.created_at,
                    (SELECT MAX(o.timestamp) FROM ohlcv_data o
-                    WHERE o.asset_id = a.id AND o.timeframe = '1d') AS latest_daily,
-                   (SELECT MAX(o.timestamp) FROM ohlcv_data o
-                    WHERE o.asset_id = a.id AND o.timeframe = '1h') AS latest_hourly
+                    WHERE o.asset_id = a.id AND o.timeframe = '1d') AS latest_daily
             FROM assets a
             WHERE a.symbol = ANY(%s)
             ORDER BY a.symbol ASC;
@@ -200,25 +273,18 @@ def list_assets():
 
 
 @app.get("/api/universe")
+@login_required
 def universe():
     """Return the complete BIST100 allowlist used by the backend."""
     specs = {asset.symbol: asset for asset in BIST100_ASSETS}
-    assets = []
-    for symbol in BIST100_SYMBOLS:
-        spec = specs[symbol]
-        assets.append(
-            {
-                "symbol": spec.symbol,
-                "name": spec.name,
-                "asset_type": spec.asset_type,
-                "quick_pick": symbol in BIST100_QUICK_PICK_SET,
-                "quick_pick_order": (
-                    BIST100_QUICK_PICKS.index(symbol)
-                    if symbol in BIST100_QUICK_PICK_SET
-                    else None
-                ),
-            }
-        )
+    assets = [
+        {
+            "symbol": specs[symbol].symbol,
+            "name": specs[symbol].name,
+            "asset_type": specs[symbol].asset_type,
+        }
+        for symbol in BIST100_SYMBOLS
+    ]
 
     return jsonify(
         {
@@ -226,17 +292,17 @@ def universe():
             "count": len(assets),
             "stocks": len(assets) - 1,
             "index": "XU100.IS",
-            "quick_picks": list(BIST100_QUICK_PICKS),
             "assets": assets,
         }
     )
 
 
 @app.post("/api/sync")
+@login_required
 def sync_asset():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        raise ValidationError("Request body must be a JSON object with 'symbol' and 'timeframe'.")
+        raise ValidationError("Request body must be a JSON object with a 'symbol'.")
 
     symbol = payload.get("symbol")
     if not symbol:
@@ -254,7 +320,7 @@ def sync_asset():
                 "asset": training_result["asset"],
                 "sync": sync_result,
                 "model_run": training_result["model_run"],
-                "prediction": training_result["prediction"],
+                "prediction": _serialize_prediction(training_result["prediction"]),
             }
         ),
         200,
@@ -262,6 +328,7 @@ def sync_asset():
 
 
 @app.get("/api/market-data/<symbol>")
+@login_required
 def market_data(symbol: str):
     symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(request.args.get("timeframe", "1d"))
@@ -275,28 +342,18 @@ def market_data(symbol: str):
         raise ValidationError("'limit' must be between 30 and 2000.")
 
     asset = _asset_or_404(symbol)
-    frame = load_ohlcv_frame(asset["id"], timeframe, limit=limit + 120)
+    frame = load_ohlcv_frame(asset["id"], timeframe, limit=limit)
     if frame.empty:
         raise NotFoundError(
             f"No {timeframe} data for {symbol}. Run POST /api/sync first."
         )
 
-    engineered = build_features(frame, timeframe).tail(limit)
     records = []
-    for timestamp, row in engineered.iterrows():
+    for timestamp, row in frame.iterrows():
         record = {"timestamp": timestamp.isoformat()}
         for column in MARKET_DATA_COLUMNS:
             record[column] = _num(row.get(column))
         records.append(record)
-
-    latest_row = engineered.iloc[-1]
-    latest_indicators = {
-        "as_of": engineered.index[-1].isoformat(),
-        "rsi_14": _num(latest_row.get("rsi_14")),
-        "macd": _num(latest_row.get("macd")),
-        "macd_signal": _num(latest_row.get("macd_signal")),
-        "macd_hist": _num(latest_row.get("macd_hist")),
-    }
 
     latest = _latest_prediction(asset["id"], timeframe)
 
@@ -310,7 +367,6 @@ def market_data(symbol: str):
                 "asset_type": asset["asset_type"],
             },
             "count": len(records),
-            "latest_indicators": latest_indicators,
             "data": records,
             "latest_prediction": _serialize_prediction(latest) if latest else None,
         }
@@ -318,6 +374,7 @@ def market_data(symbol: str):
 
 
 @app.get("/api/predictions/<symbol>")
+@login_required
 def predictions(symbol: str):
     symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(request.args.get("timeframe", "1d"))

@@ -14,20 +14,21 @@
       <span class="brand-mark" aria-hidden="true">MF</span>
       <span class="brand-copy">
         <strong>BIST100 Forecast</strong>
-        <small>Random Forest · Direction only</small>
       </span>
     </a>
-    <span id="api-status" class="status-pill status-pending">
-      <span class="status-dot" aria-hidden="true"></span>
-      <span id="api-status-text">Connecting…</span>
-    </span>
+    <div class="user-menu">
+      <span class="username">@{{ username }}</span>
+      <form method="post" action="{{ url_for('logout') }}">
+        <button type="submit" class="logout-button">Logout</button>
+      </form>
+    </div>
   </header>
 
   <main class="app-shell">
     <section class="control-card" aria-labelledby="controls-title">
       <div class="control-copy">
         <h1 id="controls-title">Will the next bar close up or down?</h1>
-        <p>Search a BIST100 stock, sync fresh bars, and the classifier predicts the next direction. No price targets, no expected move.</p>
+        <p>Search a BIST100 stock, sync market data, and predict the next trading day direction.</p>
       </div>
 
       <form id="forecast-form" class="control-form">
@@ -38,20 +39,6 @@
                  autocomplete="off" spellcheck="false" maxlength="32" required>
           <datalist id="universe-list"></datalist>
         </label>
-
-        <fieldset class="field timeframe-field">
-          <legend>Timeframe</legend>
-          <div class="segmented" role="group" aria-label="Timeframe">
-            <label>
-              <input type="radio" name="timeframe" value="1d" checked>
-              <span>Daily · 1d</span>
-            </label>
-            <label>
-              <input type="radio" name="timeframe" value="1h">
-              <span>Hourly · 1h</span>
-            </label>
-          </div>
-        </fieldset>
 
         <button id="sync-button" class="primary-button" type="submit">
           <span class="button-label">Sync &amp; forecast</span>
@@ -107,45 +94,9 @@
       <article class="kpi-card">
         <span class="kpi-label">Accuracy</span>
         <strong id="kpi-accuracy" class="kpi-value">—</strong>
-        <span id="kpi-accuracy-meta" class="kpi-meta">Classifier holdout</span>
+        <span id="kpi-accuracy-meta" class="kpi-meta">Test accuracy</span>
       </article>
     </section>
-
-    <p class="model-note">
-      The direction comes from a Random Forest classifier trained on technical indicators.
-      Confidence is the probability of the chosen direction, not a guarantee. Neutral is shown
-      when confidence is at or below 55%.
-    </p>
-
-    <details class="model-inputs">
-      <summary>
-        <span class="browse-title">Model inputs</span>
-        <span class="subtle">Latest technical values</span>
-      </summary>
-      <div class="indicator-grid">
-        <div class="indicator-item">
-          <span class="indicator-label">RSI (14)</span>
-          <strong id="indicator-rsi" class="indicator-value">—</strong>
-        </div>
-        <div class="indicator-item">
-          <span class="indicator-label">MACD (12, 26)</span>
-          <strong id="indicator-macd" class="indicator-value">—</strong>
-        </div>
-        <div class="indicator-item">
-          <span class="indicator-label">Signal (9)</span>
-          <strong id="indicator-signal" class="indicator-value">—</strong>
-        </div>
-        <div class="indicator-item">
-          <span class="indicator-label">Histogram</span>
-          <strong id="indicator-hist" class="indicator-value">—</strong>
-        </div>
-        <div class="indicator-item">
-          <span class="indicator-label">As of</span>
-          <strong id="indicator-asof" class="indicator-value indicator-date">—</strong>
-          <span id="indicator-source" class="indicator-meta">No saved bars</span>
-        </div>
-      </div>
-    </details>
 
     <section class="chart-panel" aria-labelledby="chart-title">
       <div class="panel-heading chart-heading">
@@ -160,7 +111,7 @@
           </div>
         </div>
       </div>
-      <p class="chart-note">All chart times are UTC. Only the last 365 bars are shown.</p>
+      <p class="chart-note">Last 365 trading days</p>
 
       <div class="chart-wrap price-wrap">
         <canvas id="price-chart" role="img" aria-label="Price chart"></canvas>
@@ -171,7 +122,6 @@
     <section class="panel history-panel" aria-labelledby="history-title">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">Audit trail</p>
           <h2 id="history-title">Recent predictions</h2>
         </div>
         <span class="subtle">Newest first</span>
@@ -184,7 +134,7 @@
               <th>Target</th>
               <th>Direction</th>
               <th>Confidence</th>
-              <th>Created (UTC)</th>
+              <th>Created</th>
             </tr>
           </thead>
           <tbody id="history-body">
@@ -196,8 +146,8 @@
   </main>
 
   <footer class="footer">
-    <span>Educational project · Not investment advice.</span>
-    <span>Data: Yahoo Finance via yfinance · BIST session calendar: exchange-calendars</span>
+    <span>BIST100 Market Forecast Project</span>
+    <span>Data: Yahoo Finance (yfinance)</span>
   </footer>
 
   <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>

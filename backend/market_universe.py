@@ -131,30 +131,6 @@ BIST100_ASSETS: tuple[AssetSpec, ...] = (BIST100_INDEX, *BIST100_STOCKS)
 BIST100_SYMBOLS: tuple[str, ...] = tuple(asset.symbol for asset in BIST100_ASSETS)
 BIST100_SYMBOL_SET = frozenset(BIST100_SYMBOLS)
 
-# High-weight, high-liquidity names shown in the dashboard quick-pick bar.
-# XU100.IS stays first so the index is always one click away.
-BIST100_QUICK_PICKS: tuple[str, ...] = (
-    "XU100.IS",
-    "ASELS.IS",
-    "TUPRS.IS",
-    "BIMAS.IS",
-    "THYAO.IS",
-    "AKBNK.IS",
-    "KCHOL.IS",
-    "YKBNK.IS",
-    "EREGL.IS",
-)
-BIST100_QUICK_PICK_SET = frozenset(BIST100_QUICK_PICKS)
-
-_QUICK_PICK_ORDER = {symbol: index for index, symbol in enumerate(BIST100_QUICK_PICKS)}
-_REMAINING_ORDER = sorted(BIST100_SYMBOL_SET - BIST100_QUICK_PICK_SET)
-BIST100_ORDER: dict[str, int] = {
-    symbol: index
-    for index, symbol in enumerate(
-        list(BIST100_QUICK_PICKS) + _REMAINING_ORDER
-    )
-}
-
 _ASSET_BY_SYMBOL = {asset.symbol: asset for asset in BIST100_ASSETS}
 
 

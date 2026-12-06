@@ -2,8 +2,8 @@
 
 An end-to-end data science and web application focused on Borsa Istanbul. It downloads
 OHLCV data from Yahoo Finance, stores it in PostgreSQL, engineers technical indicators,
-trains Random Forest models for next-bar direction and return, and visualizes everything in
-a light Chart.js dashboard.
+trains a Random Forest classifier for next-day direction, and presents a focused dark
+Chart.js dashboard with a per-user watchlist.
 
 > **Disclaimer:** This project is for educational and portfolio purposes only. It is not
 > investment advice, and the forecasts are not intended for real trading decisions.
@@ -16,42 +16,42 @@ The application is intentionally **BIST100-only**:
   `XU100.IS` index. That is 101 allowlisted symbols in total.
 - The backend rejects US stocks, crypto, commodities and forex tickers with
   `400 validation_error`.
-- The dashboard has a bookmarkable watchlist plus a searchable browse list covering every
-  constituent. Assets are created on demand when first synced.
+- The dashboard is login-protected. Each account keeps its own bookmarkable watchlist in
+  PostgreSQL, and a searchable browse list covers every constituent. Assets are created on
+  demand when first synced.
 
 Borsa Istanbul reviews BIST100 membership quarterly. When the index changes, update
 `backend/market_universe.py`, `database/seed.sql` and the tests together.
 
 ## Features
 
+- Session-based login and registration using Flask `session` and `werkzeug.security`.
+  Passwords are stored as hashes; no extra auth library is required.
+- Per-user watchlist persisted in PostgreSQL (`user_watchlist`).
 - On-demand `yfinance` ingestion for BIST100 stocks and the BIST100 index.
 - Incremental synchronization with PostgreSQL `UPSERT` and duplicate protection.
-- Daily (`1d`) and hourly (`1h`) timeframes.
-- BIST-aware target timestamps using the `exchange-calendars` `XIST` calendar:
-  - daily targets skip weekends and exchange holidays,
-  - hourly targets move to the next valid BIST bar and jump to the next session open after
-    the close.
-- 26+ leakage-free features: returns, SMA/EMA ratios, RSI, MACD, MACD histogram, Bollinger
-  Bands, ATR, volatility, volume dynamics, candle shape and intraday seasonality.
-- Dual modeling per asset/timeframe:
-  - `RandomForestClassifier` for next-bar direction (up/down),
-  - `RandomForestRegressor` for next-bar percentage change.
+- Daily (`1d`) forecasts only. Hourly support was removed to keep the project simple.
+- Next-weekday target timestamps using standard Python `datetime`; weekends are skipped and
+  exchange holidays are not modelled.
+- 26 leakage-free features: returns, SMA/EMA ratios, RSI, MACD, MACD histogram, Bollinger
+  Bands, ATR, volatility, volume dynamics and candle shape.
+- A `RandomForestClassifier` predicts next-day direction (up/down). A
+  `RandomForestRegressor` is still trained internally for return diagnostics, but its
+  output is not shown in the dashboard.
 - Chronological 80/20 holdout split; no random shuffling and no look-ahead leakage.
-- Metrics persisted in PostgreSQL: accuracy, precision, recall, F1, RMSE, MAE, R².
+- Classification metrics persisted in PostgreSQL: accuracy, precision, recall and F1.
 - Realized returns backfilled automatically when the next bar arrives.
 - Neutral presentation: classifier confidence at or below **55%** is shown as `Neutral`
   instead of a forced `Up`/`Down`. The raw model output is still returned by the API.
 - Dark, focused dashboard with:
-  - a bookmarkable watchlist stored in the browser plus search/browse across all 100 stocks,
+  - a per-account watchlist and a searchable browse list across all 100 stocks,
   - last close, next direction, confidence and accuracy cards,
-  - a collapsed "Model inputs" section with the latest RSI/MACD values,
   - a single line/candlestick price chart,
-  - SMA 20/50, EMA 12 and Bollinger overlays,
-  - preferences persisted in `localStorage`, all chart times in UTC.
+  - a compact recent-predictions table.
 - Docker Compose stack: PostgreSQL 16 + Gunicorn/Flask.
-- Idempotent schema bootstrap and nine seeded quick-pick assets.
-- Pytest suite for the universe, BIST calendar, feature engineering, leakage checks and API
-  validation.
+- Idempotent schema bootstrap, nine starter assets and a `demo` account.
+- Pytest suite for auth, the universe, weekday targets, feature engineering, leakage checks
+  and API validation.
 
 ## Tech stack
 
@@ -59,8 +59,8 @@ Borsa Istanbul reviews BIST100 membership quarterly. When the index changes, upd
 |---|---|
 | Database | PostgreSQL 16 (`postgres:16-alpine`) |
 | Backend | Python 3.11, Flask 3, Gunicorn |
+| Auth | Flask `session` + `werkzeug.security` |
 | Data | `yfinance`, pandas, NumPy |
-| Calendar | `exchange-calendars` (`XIST`) |
 | ML | scikit-learn (`RandomForestClassifier`, `RandomForestRegressor`), joblib |
 | Frontend | HTML5, CSS3, vanilla JavaScript, Chart.js 4 (vendored) |
 | Infrastructure | Docker, Docker Compose |
@@ -68,15 +68,15 @@ Borsa Istanbul reviews BIST100 membership quarterly. When the index changes, upd
 ## Architecture
 
 ```text
-Browser (light Chart.js dashboard)
+Browser (dark Chart.js dashboard, session cookie)
         │ HTTP :5000
         ▼
-Flask REST API + static dashboard
+Flask REST API + login-protected dashboard
         │ psycopg2                    │ yfinance (HTTPS)
         ▼                             ▼
 PostgreSQL 16 ── postgres_data   Yahoo Finance
         ▲
-        │ metadata + predictions
+        │ metadata + predictions + users/watchlist
 Model artifacts ── model_artifacts volume (*.pkl)
 ```
 
@@ -89,23 +89,26 @@ More detail: [system architecture](docs/architecture.md),
 market-forecast-ml/
 ├── backend/
 │   ├── app.py                     # Flask routes + dashboard entry point
+│   ├── auth.py                    # session auth + per-user watchlist helpers
 │   ├── config.py                  # environment configuration
-│   ├── db.py                      # psycopg2 helpers + schema/seed bootstrap
+│   ├── db.py                      # psycopg2 helpers + schema/seed/demo-user bootstrap
 │   ├── data_loader.py             # yfinance sync, cleaning, UPSERT, actuals backfill
-│   ├── market_universe.py         # BIST100 allowlist, names and quick picks
-│   ├── market_calendar.py         # XIST session and next-target timestamp logic
+│   ├── market_universe.py         # BIST100 allowlist and names
+│   ├── market_calendar.py         # next-weekday target timestamp logic
 │   ├── ml_pipeline.py             # features, training, evaluation, prediction
 │   ├── errors.py                  # domain exceptions → HTTP errors
 │   ├── requirements.txt
 │   ├── Dockerfile
 │   ├── templates/index.html
+│   ├── templates/login.html
+│   ├── templates/register.html
 │   ├── static/css/style.css
 │   ├── static/js/app.js
 │   ├── static/vendor/chart.umd.min.js
 │   └── tests/                     # pytest unit tests
 ├── database/
 │   ├── schema.sql                 # idempotent tables + indexes + constraints
-│   └── seed.sql                   # nine BIST100 quick-pick assets
+│   └── seed.sql                   # nine starter BIST100 assets
 ├── docs/
 │   ├── architecture.md
 │   ├── database_schema.md
@@ -143,9 +146,10 @@ Optional variables:
 | `DB_NAME` | `market_forecast_db` | Database name |
 | `DB_USER` | `postgres` | Database user |
 | `DB_PASSWORD` | — | Required; must match the Compose Postgres password |
+| `SECRET_KEY` | `dev-secret-change-me` | Flask session signing key; set a long random value |
 | `MODEL_DIR` | `backend/models` (`/app/models` in Docker) | Model artifact directory |
 | `SCHEMA_PATH` | `database/schema.sql` (`/app/database/schema.sql` in Docker) | Bootstrap schema |
-| `SEED_PATH` | `database/seed.sql` | Quick-pick seed |
+| `SEED_PATH` | `database/seed.sql` | Starter asset seed |
 | `LOG_LEVEL` | `INFO` | Python log level |
 
 ### 2. Start the stack
@@ -158,38 +162,41 @@ This builds the Flask image, starts PostgreSQL, waits for its health check, then
 Gunicorn on <http://localhost:5000>. On startup the app:
 
 1. applies `database/schema.sql` idempotently,
-2. removes the retired `AAPL`, `BTC-USD` and `GC=F` demo assets if they still exist,
-3. seeds the nine quick-pick assets with `ON CONFLICT DO NOTHING`.
+2. removes any leftover hourly rows and tightens timeframe constraints to `1d`,
+3. removes the retired `AAPL`, `BTC-USD` and `GC=F` demo assets if they still exist,
+4. seeds the nine starter assets with `ON CONFLICT DO NOTHING`,
+5. creates the `demo` / `demo123` account if it does not exist.
 
 Verify:
 
 ```bash
 docker compose ps
 curl http://localhost:5000/api/health
-curl http://localhost:5000/api/universe
-curl http://localhost:5000/api/assets
 ```
 
-Open <http://localhost:5000>.
+Open <http://localhost:5000>, sign in with **`demo` / `demo123`**, or create a new account.
 
 ### 3. Create the first forecast
 
-Use the dashboard: pick a stock from the watchlist or browse list (or search a company),
-choose `1d` or `1h`, click **Sync & forecast**.
+Use the dashboard: pick a stock from the watchlist or browse list (or search a company) and
+click **Sync & forecast**.
 
-Or use the API:
+Or use the API after signing in (the session cookie is required):
 
 ```bash
-curl -X POST http://localhost:5000/api/sync \
+curl -c cookies.txt -X POST http://localhost:5000/login \
+  -d 'username=demo&password=demo123'
+
+curl -b cookies.txt -X POST http://localhost:5000/api/sync \
   -H 'Content-Type: application/json' \
-  -d '{"symbol":"XU100.IS","timeframe":"1d"}'
+  -d '{"symbol":"XU100.IS"}'
 ```
 
 The first sync downloads history, trains both models and stores the forecast. It can take
 several seconds to about a minute depending on history size and CPU. Subsequent syncs are
 incremental.
 
-Quick picks:
+Starter assets seeded for demos:
 
 | Symbol | Name | Type |
 |---|---|---|
@@ -208,15 +215,13 @@ their first sync.
 
 ## Target timestamps
 
-`target_timestamp` is a presentation hint for the next expected bar:
+`target_timestamp` is a presentation hint for the next expected daily bar:
 
-- **Daily:** the next `XIST` session date, anchored at midnight UTC. Friday `2026-12-04`
-  becomes Monday `2026-12-07`.
-- **Hourly:** the next observed BIST hourly slot. Yahoo labels BIST bars at 06:30–14:30 UTC.
-  Friday `14:30 UTC` becomes Monday `06:30 UTC`.
-
-When the real next bar arrives, `backfill_actual_changes` replaces the hint with the actual
-stored bar, so holidays and missing intraday data self-correct.
+- The next weekday anchored at midnight UTC. Friday `2026-12-04` becomes Monday
+  `2026-12-07`.
+- Exchange holidays are **not** modelled. For example, `2025-12-31` becomes `2026-01-01`.
+- When the real next bar arrives, `backfill_actual_changes` replaces the hint with the actual
+  stored bar, so holidays and missing data self-correct.
 
 ## API reference
 
@@ -224,13 +229,24 @@ Base URL: `http://localhost:5000`
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/` | Dashboard |
-| `GET` | `/api/health` | API/database health |
-| `GET` | `/api/universe` | All 101 allowlisted symbols, names, types, quick-pick flags and as-of date |
+| `GET` | `/login` | Sign-in page |
+| `POST` | `/login` | Start a session |
+| `GET` | `/register` | Registration page |
+| `POST` | `/register` | Create an account and start a session |
+| `POST` | `/logout` | Clear the session |
+| `GET` | `/` | Dashboard (login required) |
+| `GET` | `/api/health` | API/database health (public) |
+| `GET` | `/api/universe` | All 101 allowlisted symbols, names, types and as-of date |
 | `GET` | `/api/assets` | Tracked BIST assets and latest bar timestamps |
+| `GET` | `/api/watchlist` | The signed-in user's saved symbols |
+| `POST` | `/api/watchlist` | Save a symbol for the signed-in user |
+| `DELETE` | `/api/watchlist/<symbol>` | Remove a symbol from the watchlist |
 | `POST` | `/api/sync` | Sync data, retrain models and produce a forecast |
-| `GET` | `/api/market-data/<symbol>?timeframe=1d&limit=365` | OHLCV + indicators + latest indicator snapshot |
-| `GET` | `/api/predictions/<symbol>?timeframe=1d` | Latest forecast, confidence, label and model metrics |
+| `GET` | `/api/market-data/<symbol>?limit=365` | OHLCV bars |
+| `GET` | `/api/predictions/<symbol>` | Latest forecast, confidence, label and model metrics |
+
+All `/api/*` endpoints except `/api/health` require a signed-in session and return `401`
+otherwise. HTML routes redirect to `/login`.
 
 ### `GET /api/universe`
 
@@ -240,9 +256,8 @@ Base URL: `http://localhost:5000`
   "count": 101,
   "stocks": 100,
   "index": "XU100.IS",
-  "quick_picks": ["XU100.IS", "ASELS.IS", "TUPRS.IS", "BIMAS.IS", "THYAO.IS", "AKBNK.IS", "KCHOL.IS", "YKBNK.IS", "EREGL.IS"],
   "assets": [
-    { "symbol": "XU100.IS", "name": "BIST 100 Index", "asset_type": "index", "quick_pick": true, "quick_pick_order": 0 }
+    { "symbol": "XU100.IS", "name": "BIST 100 Index", "asset_type": "index" }
   ]
 }
 ```
@@ -252,7 +267,7 @@ Base URL: `http://localhost:5000`
 Request:
 
 ```json
-{ "symbol": "THYAO.IS", "timeframe": "1d" }
+{ "symbol": "THYAO.IS" }
 ```
 
 Response (abridged):
@@ -282,6 +297,8 @@ Response (abridged):
     "trained_at": "2026-12-05T20:52:33+00:00"
   },
   "prediction": {
+    "id": 31,
+    "model_run_id": 12,
     "base_timestamp": "2026-12-04T00:00:00+00:00",
     "target_timestamp": "2026-12-07T00:00:00+00:00",
     "predicted_direction": 0,
@@ -289,8 +306,7 @@ Response (abridged):
     "direction_label": "down",
     "direction_probability": 0.5914,
     "probability_up": 0.4086,
-    "predicted_pct_change": -0.00159,
-    "predicted_pct_change_percent": -0.1588
+    "created_at": "2026-12-05T20:52:33+00:00"
   }
 }
 ```
@@ -301,10 +317,10 @@ Response (abridged):
 ### `GET /api/market-data/<symbol>`
 
 ```bash
-curl "http://localhost:5000/api/market-data/THYAO.IS?timeframe=1d&limit=90"
+curl -b cookies.txt "http://localhost:5000/api/market-data/THYAO.IS?limit=90"
 ```
 
-Each data row contains:
+Each data row contains only OHLCV:
 
 ```json
 {
@@ -313,42 +329,22 @@ Each data row contains:
   "high": 320.25,
   "low": 314.75,
   "close": 317.25,
-  "volume": 182340000,
-  "sma_20": 311.4,
-  "sma_50": 305.8,
-  "ema_12": 313.2,
-  "bb_upper": 326.1,
-  "bb_lower": 296.7,
-  "rsi_14": 55.2,
-  "macd": 2.41,
-  "macd_signal": 1.87,
-  "macd_hist": 0.54
+  "volume": 182340000
 }
 ```
 
-The response also includes a top-level `latest_indicators` snapshot:
-
-```json
-{
-  "as_of": "2026-12-04T00:00:00+00:00",
-  "rsi_14": 55.2,
-  "macd": 2.41,
-  "macd_signal": 1.87,
-  "macd_hist": 0.54
-}
-```
-
-`limit` is clamped to `30–2000`. The API loads extra warm-up bars internally so SMA-50,
-RSI and MACD are complete for the requested window.
+Technical indicators are still calculated inside the ML pipeline, but they are not part of
+the chart API. `limit` is clamped to `30–2000`.
 
 ### `GET /api/predictions/<symbol>`
 
 ```bash
-curl "http://localhost:5000/api/predictions/THYAO.IS?timeframe=1d"
+curl -b cookies.txt "http://localhost:5000/api/predictions/THYAO.IS"
 ```
 
-Returns `prediction`, `model_metrics` and the last 20 `history` rows. When a subsequent bar
-has been synced, `actual_pct_change` and `actual_pct_change_percent` are populated.
+Returns `prediction`, `model_metrics` and the last 20 `history` rows. `model_metrics` is
+trimmed to `accuracy`, `train_samples`, `test_samples` and `trained_at`; the regression
+diagnostics remain in the database but are not exposed to the dashboard.
 
 ### Errors
 
@@ -361,8 +357,9 @@ has been synced, `actual_pct_change` and `actual_pct_change_percent` are populat
 }
 ```
 
-Status codes: `400` validation, `404` missing asset/data, `422` insufficient history,
-`502` Yahoo Finance failure, `503` database unavailable, `500` unexpected error.
+Status codes: `400` validation, `401` login required, `404` missing asset/data, `422`
+insufficient history, `502` Yahoo Finance failure, `503` database unavailable, `500`
+unexpected error.
 
 ## Command-line utilities
 
@@ -373,7 +370,7 @@ Run sync or training without HTTP (handy for debugging):
 docker compose exec flask_app python data_loader.py --symbol THYAO.IS --timeframe 1d
 
 # Train from already stored bars and write a prediction
-docker compose exec flask_app python ml_pipeline.py --symbol THYAO.IS --timeframe 1h
+docker compose exec flask_app python ml_pipeline.py --symbol THYAO.IS
 ```
 
 Both commands print JSON summaries.
@@ -426,13 +423,13 @@ docker compose run --rm flask_app pytest -q
 
 The suite covers:
 
-- the BIST100 allowlist (100 stocks + `XU100.IS`, unique `.IS` tickers, quick-pick subset),
-- symbol normalization and asset-type inference,
-- BIST daily/hourly target timestamps, weekends, holidays and session close,
+- the BIST100 allowlist (100 stocks + `XU100.IS`, unique `.IS` tickers),
+- symbol normalization, asset-type inference and daily-only timeframe validation,
+- next-weekday target timestamps, including Friday/Saturday/Sunday → Monday,
 - feature columns, target construction, RSI bounds and the MACD histogram,
 - a leakage test that perturbs future rows and asserts earlier features are unchanged,
-- hourly time features,
 - neutral direction labels,
+- login, registration, logout and per-user watchlist routes,
 - API validation, the universe endpoint and JSON `404` behavior.
 
 The tests do not call Yahoo Finance or require prepared market data.
@@ -458,14 +455,14 @@ The PostgreSQL container must be running. The Compose app service overrides `DB_
 
 ## ML summary
 
-- **Target:** next close direction (`0/1`) and next close-to-close return.
+- **Target:** next close direction (`0/1`) for the dashboard; next close-to-close return is
+  trained as an internal diagnostic.
 - **Features:** lagged returns, SMA/EMA ratios, RSI(14), MACD(12,26,9), Bollinger(20,2),
-  ATR(14), volatility, volume ratios, candle shape, intraday cyclical time.
+  ATR(14), volatility, volume ratios and candle shape.
 - **Split:** chronological 80/20, no shuffle; holdout metrics are persisted.
 - **Models:** 300-tree Random Forests with depth/leaf regularization and balanced class
   weights; refit on all labeled rows for the live forecast.
-- **Artifacts:** `SYMBOL_TIMEFRAME_classification.pkl` and
-  `SYMBOL_TIMEFRAME_regression.pkl`.
+- **Artifacts:** `SYMBOL_1d_classification.pkl` and `SYMBOL_1d_regression.pkl`.
 - **Minimum data:** 300 bars, 120 complete labeled rows.
 
 The dashboard surfaces the classifier direction, confidence and accuracy only; the
@@ -507,8 +504,8 @@ committed (`.gitignore` excludes `*.pkl`).
 | `400 validation_error` | The symbol is not in the current BIST100 allowlist. Check `/api/universe`; update `market_universe.py` after a quarterly rebalance. |
 | `502 upstream_data_error` | Yahoo Finance rate-limited or returned no usable rows. Retry later and verify the ticker. |
 | `422 insufficient_data` | Newly listed constituents may have fewer than 300 bars. Use a longer-history symbol or daily timeframe. |
-| `No saved data` in the dashboard | Run **Sync & forecast** first for that symbol/timeframe. |
-| Sync feels slow | Training refits four forests; 1h datasets are large. A 20–60 second wait is normal. |
+| `No saved data` in the dashboard | Run **Sync & forecast** first for that symbol. |
+| Sync feels slow | Training refits four forests. A 20–60 second wait is normal. |
 | Port 5000 already in use | Stop the conflicting service or change the `flask_app` port mapping. |
 | Port 5432 already in use | Stop the conflicting PostgreSQL instance or change the mapping. |
 | Chart is blank | Confirm `/api/market-data/...` returns rows and the browser console has no errors. Chart.js is vendored locally, so no CDN is required. |
@@ -516,11 +513,16 @@ committed (`.gitignore` excludes `*.pkl`).
 
 ## Security notes
 
-- Database credentials are read from environment variables; `.env` is gitignored.
+- Database credentials and `SECRET_KEY` are read from environment variables; `.env` is
+  gitignored.
 - `.env.example` contains placeholders only.
+- Passwords are stored as `werkzeug.security` hashes. Login errors do not reveal whether a
+  username exists.
 - SQL uses parameterized queries and symbols are validated against a static allowlist.
-- The dashboard has no authentication or TLS and is intended for local use. Add auth,
-  HTTPS and rate limiting before exposing it publicly.
+- The session cookie is `HttpOnly` and `SameSite=Lax`. CSRF tokens are intentionally out of
+  scope for this student project; add Flask-WTF before exposing the app publicly.
+- The dashboard is intended for local use. Add TLS and rate limiting before deploying it to
+  the public internet.
 - Rotate the development Postgres password by updating both `.env` and
   `docker-compose.yml`, then changing the role password inside PostgreSQL.
 
