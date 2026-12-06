@@ -97,7 +97,7 @@ def test_macd_histogram_is_exposed_for_the_api():
 
 
 def test_direction_label_marks_low_confidence_as_neutral():
-    assert direction_label(1, 0.52) == "neutral"
+    assert direction_label(1, 0.55) == "neutral"
     assert direction_label(0, 0.51) == "neutral"
-    assert direction_label(1, 0.53) == "up"
+    assert direction_label(1, 0.56) == "up"
     assert direction_label(0, 0.80) == "down"

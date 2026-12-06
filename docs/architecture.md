@@ -72,7 +72,7 @@ sequenceDiagram
     F-->>B: index.html + CSS + JS + Chart.js
     B->>F: GET /api/health
     B->>F: GET /api/universe
-    F-->>B: 100 BIST100 stocks + XU100.IS + quick picks
+    F-->>B: 100 BIST100 stocks + XU100.IS for search and watchlist
     B->>F: GET /api/market-data/XU100.IS?timeframe=1d
     B->>F: GET /api/predictions/XU100.IS?timeframe=1d
     F->>P: OHLCV + latest prediction
@@ -122,7 +122,7 @@ disables the submit button and shows a spinner during this time.
 | `backend/market_calendar.py` | `XIST` session calendar and next daily/hourly target timestamps |
 | `backend/ml_pipeline.py` | Feature engineering, training, evaluation, artifact persistence, prediction |
 | `backend/templates/index.html` | Dashboard markup |
-| `backend/static/css/style.css` | Responsive light theme |
+| `backend/static/css/style.css` | Responsive dark theme |
 | `backend/static/js/app.js` | API client, KPI/chart/table rendering, chart toggles, form handling |
 | `backend/static/vendor/chart.umd.min.js` | Vendored Chart.js 4 build (offline-friendly) |
 | `database/schema.sql` | Idempotent relational schema |

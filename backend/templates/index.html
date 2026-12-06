@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>BIST100 Forecast</title>
-  <meta name="description" content="BIST100 forecasting dashboard with technical indicators and Random Forest models.">
+  <meta name="description" content="BIST100 direction forecast dashboard powered by a Random Forest classifier.">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
@@ -13,7 +14,7 @@
       <span class="brand-mark" aria-hidden="true">MF</span>
       <span class="brand-copy">
         <strong>BIST100 Forecast</strong>
-        <small>Random Forest · Daily &amp; hourly</small>
+        <small>Random Forest · Direction only</small>
       </span>
     </a>
     <span id="api-status" class="status-pill status-pending">
@@ -25,8 +26,8 @@
   <main class="app-shell">
     <section class="control-card" aria-labelledby="controls-title">
       <div class="control-copy">
-        <h1 id="controls-title">Borsa Istanbul coverage</h1>
-        <p>All 100 current BIST100 constituents plus XU100.IS. Syncing downloads fresh bars, retrains both models and stores a new forecast.</p>
+        <h1 id="controls-title">Will the next bar close up or down?</h1>
+        <p>Search a BIST100 stock, sync fresh bars, and the classifier predicts the next direction. No price targets, no expected move.</p>
       </div>
 
       <form id="forecast-form" class="control-form">
@@ -61,12 +62,31 @@
       </form>
     </section>
 
-    <section class="quick-row" aria-label="Quick pick assets">
-      <span class="quick-label">Quick pick</span>
-      <div id="quick-assets" class="quick-assets">
-        <span class="quick-placeholder">Loading assets…</span>
+    <section class="panel watchlist-panel" aria-labelledby="watchlist-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Your list</p>
+          <h2 id="watchlist-title">Watchlist</h2>
+        </div>
+        <span id="watchlist-count" class="subtle">0 saved</span>
+      </div>
+      <div id="watchlist-chips" class="watchlist-chips">
+        <span class="placeholder">Bookmark stocks from the list below to build your watchlist.</span>
       </div>
     </section>
+
+    <details class="browse-panel">
+      <summary>
+        <span class="browse-title">Browse BIST100 stocks</span>
+        <span class="subtle">Tap the bookmark icon to save</span>
+      </summary>
+      <div class="browse-body">
+        <input id="stock-filter" type="search" placeholder="Filter by symbol or company…" autocomplete="off" spellcheck="false">
+        <div id="stock-list" class="stock-list" role="list">
+          <span class="placeholder">Loading stocks…</span>
+        </div>
+      </div>
+    </details>
 
     <section class="kpi-grid" aria-label="Forecast summary">
       <article class="kpi-card">
@@ -75,67 +95,57 @@
         <span id="kpi-price-meta" class="kpi-meta">No data loaded</span>
       </article>
       <article class="kpi-card">
-        <span class="kpi-label">Forecast direction</span>
+        <span class="kpi-label">Next move</span>
         <strong id="kpi-direction" class="kpi-value">—</strong>
         <span id="kpi-direction-meta" class="kpi-meta">Awaiting sync</span>
       </article>
       <article class="kpi-card">
         <span class="kpi-label">Confidence</span>
         <strong id="kpi-confidence" class="kpi-value">—</strong>
-        <span id="kpi-confidence-meta" class="kpi-meta">Predicted-class probability</span>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Expected move</span>
-        <strong id="kpi-move" class="kpi-value">—</strong>
-        <span id="kpi-move-meta" class="kpi-meta">Regressor estimate</span>
+        <span id="kpi-confidence-meta" class="kpi-meta">Neutral at or below 55%</span>
       </article>
       <article class="kpi-card">
         <span class="kpi-label">Accuracy</span>
         <strong id="kpi-accuracy" class="kpi-value">—</strong>
-        <span id="kpi-accuracy-meta" class="kpi-meta">Classification holdout</span>
+        <span id="kpi-accuracy-meta" class="kpi-meta">Classifier holdout</span>
       </article>
     </section>
 
     <p class="model-note">
-      Direction comes from the Random Forest classifier. The expected % change comes from the
-      regressor and can point the other way. Confidence at or below 52% is shown as
-      <strong>Neutral</strong>.
+      The direction comes from a Random Forest classifier trained on technical indicators.
+      Confidence is the probability of the chosen direction, not a guarantee. Neutral is shown
+      when confidence is at or below 55%.
     </p>
 
-    <section class="indicator-strip" aria-label="Latest technical indicators">
-      <div class="indicator-item rsi-item">
-        <span class="indicator-label">RSI (14)</span>
-        <strong id="indicator-rsi" class="indicator-value">—</strong>
-        <div class="rsi-meter" aria-hidden="true">
-          <span class="rsi-zone rsi-zone-low"></span>
-          <span class="rsi-zone rsi-zone-high"></span>
-          <span class="rsi-tick rsi-tick-30"></span>
-          <span class="rsi-tick rsi-tick-70"></span>
-          <span id="rsi-marker" class="rsi-marker" hidden></span>
+    <details class="model-inputs">
+      <summary>
+        <span class="browse-title">Model inputs</span>
+        <span class="subtle">Latest technical values</span>
+      </summary>
+      <div class="indicator-grid">
+        <div class="indicator-item">
+          <span class="indicator-label">RSI (14)</span>
+          <strong id="indicator-rsi" class="indicator-value">—</strong>
         </div>
-        <span class="indicator-meta">Thresholds 30 / 70</span>
+        <div class="indicator-item">
+          <span class="indicator-label">MACD (12, 26)</span>
+          <strong id="indicator-macd" class="indicator-value">—</strong>
+        </div>
+        <div class="indicator-item">
+          <span class="indicator-label">Signal (9)</span>
+          <strong id="indicator-signal" class="indicator-value">—</strong>
+        </div>
+        <div class="indicator-item">
+          <span class="indicator-label">Histogram</span>
+          <strong id="indicator-hist" class="indicator-value">—</strong>
+        </div>
+        <div class="indicator-item">
+          <span class="indicator-label">As of</span>
+          <strong id="indicator-asof" class="indicator-value indicator-date">—</strong>
+          <span id="indicator-source" class="indicator-meta">No saved bars</span>
+        </div>
       </div>
-      <div class="indicator-item">
-        <span class="indicator-label">MACD (12, 26)</span>
-        <strong id="indicator-macd" class="indicator-value">—</strong>
-        <span class="indicator-meta">MACD line</span>
-      </div>
-      <div class="indicator-item">
-        <span class="indicator-label">Signal (9)</span>
-        <strong id="indicator-signal" class="indicator-value">—</strong>
-        <span class="indicator-meta">Signal line</span>
-      </div>
-      <div class="indicator-item">
-        <span class="indicator-label">Histogram</span>
-        <strong id="indicator-hist" class="indicator-value">—</strong>
-        <span class="indicator-meta">MACD − signal</span>
-      </div>
-      <div class="indicator-item indicator-asof">
-        <span class="indicator-label">As of</span>
-        <strong id="indicator-asof" class="indicator-value indicator-date">—</strong>
-        <span class="indicator-meta" id="indicator-source">No saved bars</span>
-      </div>
-    </section>
+    </details>
 
     <section class="chart-panel" aria-labelledby="chart-title">
       <div class="panel-heading chart-heading">
@@ -148,103 +158,41 @@
             <button type="button" class="toggle" data-chart-type="candles" aria-pressed="true">Candles</button>
             <button type="button" class="toggle" data-chart-type="line" aria-pressed="false">Line</button>
           </div>
-          <div class="toggle-group" role="group" aria-label="Chart overlays">
-            <button type="button" class="toggle" data-overlay="sma20" aria-pressed="true"><i class="dot dot-sma20"></i>SMA 20</button>
-            <button type="button" class="toggle" data-overlay="ema12" aria-pressed="true"><i class="dot dot-ema12"></i>EMA 12</button>
-            <button type="button" class="toggle" data-overlay="sma50" aria-pressed="false"><i class="dot dot-sma50"></i>SMA 50</button>
-            <button type="button" class="toggle" data-overlay="bollinger" aria-pressed="false"><i class="dot dot-band"></i>Bollinger</button>
-            <button type="button" class="toggle" data-overlay="rsi" aria-pressed="true">RSI</button>
-            <button type="button" class="toggle" data-overlay="macd" aria-pressed="false">MACD</button>
-          </div>
         </div>
       </div>
-      <p class="chart-note">All chart times are UTC. Toggle panels and overlays; preferences are saved in this browser.</p>
+      <p class="chart-note">All chart times are UTC. Only the last 365 bars are shown.</p>
 
-      <div class="chart-stack">
-        <div class="chart-block">
-          <div class="chart-block-head">
-            <h3>Price</h3>
-            <span id="price-range" class="subtle">—</span>
-          </div>
-          <div class="chart-wrap price-wrap">
-            <canvas id="price-chart" role="img" aria-label="Price chart with moving averages"></canvas>
-            <div id="chart-empty" class="empty-state">Run a sync to load price history.</div>
-          </div>
-        </div>
-
-        <div id="rsi-block" class="chart-block">
-          <div class="chart-block-head">
-            <h3>RSI (14)</h3>
-            <span class="subtle">30 / 70 thresholds</span>
-          </div>
-          <div class="chart-wrap mini-wrap">
-            <canvas id="rsi-chart" role="img" aria-label="Relative strength index chart"></canvas>
-          </div>
-        </div>
-
-        <div id="macd-block" class="chart-block" hidden>
-          <div class="chart-block-head">
-            <h3>MACD (12, 26, 9)</h3>
-            <span class="subtle">Macd line · signal · histogram</span>
-          </div>
-          <div class="chart-wrap mini-wrap">
-            <canvas id="macd-chart" role="img" aria-label="MACD chart"></canvas>
-          </div>
-        </div>
+      <div class="chart-wrap price-wrap">
+        <canvas id="price-chart" role="img" aria-label="Price chart"></canvas>
+        <div id="chart-empty" class="empty-state">Run a sync to load price history.</div>
       </div>
     </section>
 
-    <div class="bottom-grid">
-      <section class="panel metrics-panel" aria-labelledby="metrics-title">
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">Model quality</p>
-            <h2 id="metrics-title">Holdout metrics</h2>
-          </div>
+    <section class="panel history-panel" aria-labelledby="history-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Audit trail</p>
+          <h2 id="history-title">Recent predictions</h2>
         </div>
-        <dl class="metric-list">
-          <div><dt>Accuracy</dt><dd id="metric-accuracy">—</dd></div>
-          <div><dt>Precision</dt><dd id="metric-precision">—</dd></div>
-          <div><dt>Recall</dt><dd id="metric-recall">—</dd></div>
-          <div><dt>F1 score</dt><dd id="metric-f1">—</dd></div>
-          <div><dt>RMSE</dt><dd id="metric-rmse">—</dd></div>
-          <div><dt>MAE</dt><dd id="metric-mae">—</dd></div>
-          <div><dt>R²</dt><dd id="metric-r2">—</dd></div>
-        </dl>
-        <div class="metric-footer">
-          <span id="metric-samples">No model run yet</span>
-          <span id="metric-trained">—</span>
-        </div>
-      </section>
-
-      <section class="panel history-panel" aria-labelledby="history-title">
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">Audit trail</p>
-            <h2 id="history-title">Recent predictions</h2>
-          </div>
-          <span class="subtle">Actuals fill in after the next bar is synced.</span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Base</th>
-                <th>Target</th>
-                <th>Direction</th>
-                <th>Confidence</th>
-                <th>Predicted</th>
-                <th>Actual</th>
-                <th>Created (UTC)</th>
-              </tr>
-            </thead>
-            <tbody id="history-body">
-              <tr><td colspan="7" class="table-empty">No predictions yet.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
+        <span class="subtle">Newest first</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Base</th>
+              <th>Target</th>
+              <th>Direction</th>
+              <th>Confidence</th>
+              <th>Created (UTC)</th>
+            </tr>
+          </thead>
+          <tbody id="history-body">
+            <tr><td colspan="5" class="table-empty">No predictions yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <footer class="footer">

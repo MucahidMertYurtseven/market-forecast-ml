@@ -2,14 +2,9 @@
   "use strict";
 
   const PREFS_KEY = "bist100-forecast-prefs";
+  const WATCHLIST_KEY = "bist100-watchlist";
   const DEFAULT_PREFS = {
     chartType: "candles",
-    sma20: true,
-    ema12: true,
-    sma50: false,
-    bollinger: false,
-    rsi: true,
-    macd: false,
   };
 
   const state = {
@@ -18,7 +13,8 @@
     universe: [],
     rows: [],
     prefs: loadPrefs(),
-    charts: { price: null, rsi: null, macd: null },
+    watchlist: loadWatchlist(),
+    charts: { price: null },
     loading: false,
   };
 
@@ -28,17 +24,15 @@
     universeList: document.getElementById("universe-list"),
     syncButton: document.getElementById("sync-button"),
     formStatus: document.getElementById("form-status"),
-    quickAssets: document.getElementById("quick-assets"),
     apiStatus: document.getElementById("api-status"),
     apiStatusText: document.getElementById("api-status-text"),
+    watchlistChips: document.getElementById("watchlist-chips"),
+    watchlistCount: document.getElementById("watchlist-count"),
+    stockFilter: document.getElementById("stock-filter"),
+    stockList: document.getElementById("stock-list"),
     chartTitle: document.getElementById("chart-title"),
     chartEmpty: document.getElementById("chart-empty"),
     priceChart: document.getElementById("price-chart"),
-    rsiChart: document.getElementById("rsi-chart"),
-    macdChart: document.getElementById("macd-chart"),
-    rsiBlock: document.getElementById("rsi-block"),
-    macdBlock: document.getElementById("macd-block"),
-    priceRange: document.getElementById("price-range"),
     historyBody: document.getElementById("history-body"),
     kpiPrice: document.getElementById("kpi-price"),
     kpiPriceMeta: document.getElementById("kpi-price-meta"),
@@ -46,26 +40,14 @@
     kpiDirectionMeta: document.getElementById("kpi-direction-meta"),
     kpiConfidence: document.getElementById("kpi-confidence"),
     kpiConfidenceMeta: document.getElementById("kpi-confidence-meta"),
-    kpiMove: document.getElementById("kpi-move"),
-    kpiMoveMeta: document.getElementById("kpi-move-meta"),
     kpiAccuracy: document.getElementById("kpi-accuracy"),
     kpiAccuracyMeta: document.getElementById("kpi-accuracy-meta"),
-    metricAccuracy: document.getElementById("metric-accuracy"),
-    metricPrecision: document.getElementById("metric-precision"),
-    metricRecall: document.getElementById("metric-recall"),
-    metricF1: document.getElementById("metric-f1"),
-    metricRmse: document.getElementById("metric-rmse"),
-    metricMae: document.getElementById("metric-mae"),
-    metricR2: document.getElementById("metric-r2"),
-    metricSamples: document.getElementById("metric-samples"),
-    metricTrained: document.getElementById("metric-trained"),
     indicatorRsi: document.getElementById("indicator-rsi"),
     indicatorMacd: document.getElementById("indicator-macd"),
     indicatorSignal: document.getElementById("indicator-signal"),
     indicatorHist: document.getElementById("indicator-hist"),
     indicatorAsof: document.getElementById("indicator-asof"),
     indicatorSource: document.getElementById("indicator-source"),
-    rsiMarker: document.getElementById("rsi-marker"),
   };
 
   const priceFormatter = new Intl.NumberFormat("en-US", {
@@ -104,9 +86,11 @@
     timeZone: "UTC",
   });
 
-  const UP_COLOR = "#13724d";
-  const DOWN_COLOR = "#b42318";
-  const ACCENT = "#1d4ed8";
+  const UP_COLOR = "#26a69a";
+  const DOWN_COLOR = "#ef5350";
+  const ACCENT = "#e6e8eb";
+  const BOOKMARK_SVG =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"></path></svg>';
 
   const timeframeLabel = (timeframe) => (timeframe === "1h" ? "Hourly" : "Daily");
 
@@ -127,6 +111,24 @@
     }
   }
 
+  function loadWatchlist() {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(WATCHLIST_KEY) || "[]");
+      if (!Array.isArray(stored)) return [];
+      return [...new Set(stored.filter((symbol) => typeof symbol === "string"))];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveWatchlist() {
+    try {
+      window.localStorage.setItem(WATCHLIST_KEY, JSON.stringify(state.watchlist));
+    } catch {
+      /* Storage may be unavailable; the watchlist then lasts for the session. */
+    }
+  }
+
   const isNumber = (value) =>
     value !== null && value !== undefined && !Number.isNaN(Number(value));
 
@@ -137,12 +139,6 @@
 
   const formatPercent = (value, digits = 1) =>
     isNumber(value) ? `${Number(value).toFixed(digits)}%` : "—";
-
-  const formatSignedPercent = (value, digits = 2) => {
-    if (!isNumber(value)) return "—";
-    const number = Number(value);
-    return `${number > 0 ? "+" : ""}${number.toFixed(digits)}%`;
-  };
 
   const formatPctOrDash = (value) =>
     isNumber(value) ? formatPercent(Number(value) * 100) : "—";
@@ -215,14 +211,6 @@
         String(state.prefs.chartType === button.dataset.chartType)
       );
     }
-    for (const button of document.querySelectorAll("[data-overlay]")) {
-      button.setAttribute(
-        "aria-pressed",
-        String(Boolean(state.prefs[button.dataset.overlay]))
-      );
-    }
-    el.rsiBlock.hidden = !state.prefs.rsi;
-    el.macdBlock.hidden = !state.prefs.macd;
   }
 
   async function api(path, options = {}) {
@@ -243,6 +231,143 @@
     return payload;
   }
 
+  /* ------------------------------ Watchlist ------------------------------ */
+
+  const isFavorite = (symbol) => state.watchlist.includes(symbol);
+
+  function toggleFavorite(symbol) {
+    if (isFavorite(symbol)) {
+      state.watchlist = state.watchlist.filter((item) => item !== symbol);
+    } else {
+      state.watchlist = [...state.watchlist, symbol];
+    }
+    saveWatchlist();
+    renderWatchlist();
+    renderStockList();
+  }
+
+  function renderWatchlist() {
+    const assets = state.universe.filter((asset) => isFavorite(asset.symbol));
+    el.watchlistChips.replaceChildren();
+    el.watchlistCount.textContent = `${assets.length} saved`;
+
+    if (!assets.length) {
+      const span = document.createElement("span");
+      span.className = "placeholder";
+      span.textContent = "Bookmark stocks from the list below to build your watchlist.";
+      el.watchlistChips.appendChild(span);
+      return;
+    }
+
+    for (const asset of assets) {
+      const item = document.createElement("div");
+      item.className = "watch-item";
+
+      const select = document.createElement("button");
+      select.type = "button";
+      select.className = "watch-select";
+      select.textContent = asset.symbol;
+      select.title = `${asset.name} · ${asset.asset_type}`;
+      select.dataset.symbol = asset.symbol;
+      if (asset.symbol === state.symbol) select.classList.add("active");
+      select.addEventListener("click", () => selectAsset(asset.symbol));
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "watch-remove";
+      remove.textContent = "×";
+      remove.title = `Remove ${asset.symbol} from watchlist`;
+      remove.setAttribute("aria-label", `Remove ${asset.symbol} from watchlist`);
+      remove.addEventListener("click", () => toggleFavorite(asset.symbol));
+
+      item.append(select, remove);
+      el.watchlistChips.appendChild(item);
+    }
+  }
+
+  function bookmarkButton(asset) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "bookmark-button";
+    button.innerHTML = BOOKMARK_SVG;
+    button.dataset.symbol = asset.symbol;
+    setBookmarkState(button, isFavorite(asset.symbol));
+    button.addEventListener("click", () => toggleFavorite(asset.symbol));
+    return button;
+  }
+
+  function setBookmarkState(button, active) {
+    const symbol = button.dataset.symbol;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+    button.title = active ? `Remove ${symbol} from watchlist` : `Add ${symbol} to watchlist`;
+    button.setAttribute(
+      "aria-label",
+      active ? `Remove ${symbol} from watchlist` : `Add ${symbol} to watchlist`
+    );
+  }
+
+  function renderStockList() {
+    const query = el.stockFilter.value.trim().toLowerCase();
+    const assets = state.universe.filter((asset) => {
+      if (!query) return true;
+      return (
+        asset.symbol.toLowerCase().includes(query) ||
+        asset.name.toLowerCase().includes(query)
+      );
+    });
+
+    el.stockList.replaceChildren();
+
+    if (!state.universe.length) {
+      const span = document.createElement("span");
+      span.className = "placeholder";
+      span.textContent = "Universe unavailable.";
+      el.stockList.appendChild(span);
+      return;
+    }
+
+    if (!assets.length) {
+      const span = document.createElement("span");
+      span.className = "placeholder";
+      span.textContent = "No stocks match this filter.";
+      el.stockList.appendChild(span);
+      return;
+    }
+
+    for (const asset of assets) {
+      const row = document.createElement("div");
+      row.className = "stock-row";
+      row.setAttribute("role", "listitem");
+
+      const select = document.createElement("button");
+      select.type = "button";
+      select.className = "stock-select";
+      select.dataset.symbol = asset.symbol;
+      if (asset.symbol === state.symbol) select.classList.add("active");
+
+      const symbol = document.createElement("span");
+      symbol.className = "stock-symbol";
+      symbol.textContent = asset.symbol;
+
+      const name = document.createElement("span");
+      name.className = "stock-name";
+      name.textContent = asset.name;
+
+      select.append(symbol, name);
+      select.addEventListener("click", () => selectAsset(asset.symbol));
+
+      row.append(select, bookmarkButton(asset));
+      el.stockList.appendChild(row);
+    }
+  }
+
+  function markActive() {
+    for (const node of document.querySelectorAll(".watch-select, .stock-select")) {
+      node.classList.toggle("active", node.dataset.symbol === state.symbol);
+    }
+  }
+
   /* ------------------------------ Rendering ------------------------------ */
 
   function resetMarketPanel(message = "Run a sync to load price history.") {
@@ -250,7 +375,6 @@
     destroyCharts();
     setKpi(el.kpiPrice, "—");
     el.kpiPriceMeta.textContent = "No data loaded";
-    el.priceRange.textContent = "—";
     el.chartEmpty.hidden = false;
     el.chartEmpty.textContent = message;
     resetIndicators();
@@ -260,30 +384,14 @@
     setKpi(el.kpiDirection, "—");
     el.kpiDirectionMeta.textContent = "Awaiting sync";
     setKpi(el.kpiConfidence, "—");
-    el.kpiConfidenceMeta.textContent = "Predicted-class probability";
-    setKpi(el.kpiMove, "—");
-    el.kpiMoveMeta.textContent = "Regressor estimate";
+    el.kpiConfidenceMeta.textContent = "Neutral at or below 55%";
     setKpi(el.kpiAccuracy, "—");
-    el.kpiAccuracyMeta.textContent = "Classification holdout";
-
-    for (const node of [
-      el.metricAccuracy,
-      el.metricPrecision,
-      el.metricRecall,
-      el.metricF1,
-      el.metricRmse,
-      el.metricMae,
-      el.metricR2,
-    ]) {
-      setText(node, "—");
-    }
-    el.metricSamples.textContent = "No model run yet";
-    el.metricTrained.textContent = "—";
+    el.kpiAccuracyMeta.textContent = "Classifier holdout";
 
     el.historyBody.replaceChildren();
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 7;
+    cell.colSpan = 5;
     cell.className = "table-empty";
     cell.textContent = "No predictions yet.";
     row.appendChild(cell);
@@ -297,8 +405,6 @@
     setText(el.indicatorHist, "—");
     setText(el.indicatorAsof, "—");
     el.indicatorSource.textContent = "No saved bars";
-    el.rsiMarker.hidden = true;
-    el.rsiMarker.style.left = "0%";
   }
 
   function updateIndicators(indicators, latestRow) {
@@ -314,14 +420,6 @@
     setText(el.indicatorHist, formatIndicator(hist));
     setText(el.indicatorAsof, formatTarget(asOf));
     el.indicatorSource.textContent = `${state.symbol} · ${timeframeLabel(state.timeframe)}`;
-
-    if (isNumber(rsi)) {
-      const position = Math.max(0, Math.min(100, Number(rsi)));
-      el.rsiMarker.hidden = false;
-      el.rsiMarker.style.left = `${position}%`;
-    } else {
-      el.rsiMarker.hidden = true;
-    }
   }
 
   function renderMarket(market) {
@@ -335,8 +433,7 @@
     const latest = rows[rows.length - 1];
 
     setKpi(el.kpiPrice, formatPrice(latest.close));
-    el.kpiPriceMeta.textContent = `${market.asset.name} · ${timeframeLabel(market.timeframe)} · ${rows.length} bars`;
-    el.priceRange.textContent = `Close ${formatPrice(latest.close)} · ${formatShortDate(latest.timestamp)}`;
+    el.kpiPriceMeta.textContent = `${market.asset.name} · ${timeframeLabel(market.timeframe)} · ${formatShortDate(latest.timestamp)}`;
     el.chartEmpty.hidden = true;
 
     updateIndicators(market.latest_indicators || {}, latest);
@@ -352,9 +449,8 @@
     const metrics = forecast.model_metrics || {};
     const confidence = Number(prediction.direction_probability) * 100;
     const probabilityUp = Number(prediction.probability_up) * 100;
-    const expected = Number(prediction.predicted_pct_change_percent);
     const label = prediction.direction_label
-      || (Number(prediction.direction_probability) <= 0.52
+      || (Number(prediction.direction_probability) <= 0.55
         ? "neutral"
         : prediction.direction === "up" ? "up" : "down");
     const labelText = label === "up" ? "Up" : label === "down" ? "Down" : "Neutral";
@@ -364,34 +460,10 @@
       `Target ${formatTarget(prediction.target_timestamp)} · P(up) ${formatPercent(probabilityUp)}`;
 
     setKpi(el.kpiConfidence, formatPercent(confidence));
-    el.kpiConfidenceMeta.textContent = "Neutral at or below 52%";
-
-    setKpi(
-      el.kpiMove,
-      formatSignedPercent(expected),
-      expected >= 0 ? "up" : "down"
-    );
-    el.kpiMoveMeta.textContent = "Regressor estimate · next bar";
+    el.kpiConfidenceMeta.textContent = "Neutral at or below 55%";
 
     setKpi(el.kpiAccuracy, formatPctOrDash(metrics.accuracy));
-    el.kpiAccuracyMeta.textContent = "Classification holdout";
-
-    setText(el.metricAccuracy, formatPctOrDash(metrics.accuracy));
-    setText(el.metricPrecision, formatPctOrDash(metrics.precision));
-    setText(el.metricRecall, formatPctOrDash(metrics.recall));
-    setText(el.metricF1, formatPctOrDash(metrics.f1_score));
-    setText(el.metricRmse, isNumber(metrics.rmse) ? formatPercent(Number(metrics.rmse) * 100, 2) : "—");
-    setText(el.metricMae, isNumber(metrics.mae) ? formatPercent(Number(metrics.mae) * 100, 2) : "—");
-    setText(
-      el.metricR2,
-      isNumber(metrics.r2_score) ? Number(metrics.r2_score).toFixed(3) : "—"
-    );
-
-    el.metricSamples.textContent =
-      `${metrics.train_samples ?? "—"} train · ${metrics.test_samples ?? "—"} test rows`;
-    el.metricTrained.textContent = metrics.trained_at
-      ? `Trained ${formatDateTime(metrics.trained_at)}`
-      : "—";
+    el.kpiAccuracyMeta.textContent = "Classifier holdout";
 
     renderHistory(forecast.history || []);
   }
@@ -409,7 +481,7 @@
     if (!history.length) {
       const row = document.createElement("tr");
       const cell = document.createElement("td");
-      cell.colSpan = 7;
+      cell.colSpan = 5;
       cell.className = "table-empty";
       cell.textContent = "No predictions yet.";
       row.appendChild(cell);
@@ -431,25 +503,6 @@
       row.appendChild(directionCell);
 
       row.appendChild(cellNode(formatPctOrDash(item.direction_probability)));
-
-      const predicted = Number(item.predicted_pct_change_percent);
-      row.appendChild(
-        cellNode(
-          formatSignedPercent(predicted),
-          predicted >= 0 ? "percent-up" : "percent-down"
-        )
-      );
-
-      const actual = item.actual_pct_change_percent;
-      row.appendChild(
-        cellNode(
-          actual === null || actual === undefined ? "—" : formatSignedPercent(Number(actual)),
-          actual === null || actual === undefined
-            ? ""
-            : Number(actual) >= 0 ? "percent-up" : "percent-down"
-        )
-      );
-
       row.appendChild(cellNode(formatDateTime(item.created_at)));
       el.historyBody.appendChild(row);
     }
@@ -467,10 +520,10 @@
   }
 
   const tooltipOptions = {
-    backgroundColor: "#ffffff",
-    titleColor: "#18212c",
-    bodyColor: "#5b6776",
-    borderColor: "#e2e5ea",
+    backgroundColor: "#1b1f27",
+    titleColor: "#d7dae0",
+    bodyColor: "#8b909c",
+    borderColor: "#323844",
     borderWidth: 1,
     padding: 10,
     displayColors: false,
@@ -482,7 +535,7 @@
     },
   };
 
-  function baseOptions(extra = {}) {
+  function baseOptions() {
     return {
       responsive: true,
       maintainAspectRatio: false,
@@ -495,9 +548,9 @@
       scales: {
         x: {
           grid: { display: false },
-          border: { color: "#e2e5ea" },
+          border: { color: "#323844" },
           ticks: {
-            color: "#7c8795",
+            color: "#787b86",
             maxTicksLimit: 8,
             maxRotation: 0,
             autoSkip: true,
@@ -505,16 +558,15 @@
           },
         },
         y: {
-          grid: { color: "#eef0f3" },
+          grid: { color: "#1c2028" },
           border: { display: false },
           ticks: {
-            color: "#7c8795",
+            color: "#787b86",
             font: { size: 10 },
             callback: (value) => formatPrice(value),
           },
         },
       },
-      ...extra,
     };
   }
 
@@ -565,23 +617,6 @@
     };
   }
 
-  function overlayDataset(label, data, colour, options = {}) {
-    return {
-      label,
-      data,
-      borderColor: colour,
-      borderWidth: options.borderWidth ?? 1.4,
-      borderDash: options.borderDash,
-      pointRadius: 0,
-      pointHoverRadius: 3,
-      fill: false,
-      tension: 0.16,
-      spanGaps: true,
-      hidden: Boolean(options.hidden),
-      order: options.order ?? 1,
-    };
-  }
-
   function renderPriceChart() {
     if (state.charts.price) {
       state.charts.price.destroy();
@@ -594,200 +629,28 @@
     const closes = rows.map((row) => row.close);
     const lineMode = state.prefs.chartType === "line";
 
-    const datasets = [
-      {
-        label: "Close",
-        data: closes,
-        borderColor: lineMode ? ACCENT : "rgba(0,0,0,0)",
-        backgroundColor: "rgba(0,0,0,0)",
-        borderWidth: lineMode ? 2 : 0,
-        pointRadius: 0,
-        pointHoverRadius: lineMode ? 3 : 0,
-        fill: false,
-        tension: 0.16,
-        spanGaps: true,
-        order: 3,
-      },
-      overlayDataset(
-        "SMA 20",
-        rows.map((row) => row.sma_20),
-        "#d97706",
-        { hidden: !state.prefs.sma20, order: 2 }
-      ),
-      overlayDataset(
-        "EMA 12",
-        rows.map((row) => row.ema_12),
-        "#7c3aed",
-        { hidden: !state.prefs.ema12, order: 2 }
-      ),
-      overlayDataset(
-        "SMA 50",
-        rows.map((row) => row.sma_50),
-        "#0f766e",
-        { hidden: !state.prefs.sma50, order: 2 }
-      ),
-      overlayDataset(
-        "Bollinger upper",
-        rows.map((row) => row.bb_upper),
-        "#9aa4b1",
-        { hidden: !state.prefs.bollinger, borderDash: [4, 4], order: 1 }
-      ),
-      overlayDataset(
-        "Bollinger lower",
-        rows.map((row) => row.bb_lower),
-        "#9aa4b1",
-        { hidden: !state.prefs.bollinger, borderDash: [4, 4], order: 1 }
-      ),
-    ];
-
     state.charts.price = new Chart(el.priceChart.getContext("2d"), {
       type: "line",
-      data: { labels, datasets },
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Close",
+            data: closes,
+            borderColor: lineMode ? ACCENT : "rgba(0,0,0,0)",
+            backgroundColor: "rgba(0,0,0,0)",
+            borderWidth: lineMode ? 2 : 0,
+            pointRadius: 0,
+            pointHoverRadius: lineMode ? 3 : 0,
+            fill: false,
+            tension: 0.16,
+            spanGaps: true,
+            order: 1,
+          },
+        ],
+      },
       options: baseOptions(),
       plugins: [candlePlugin(rows)],
-    });
-  }
-
-  function renderRsiChart() {
-    if (state.charts.rsi) {
-      state.charts.rsi.destroy();
-      state.charts.rsi = null;
-    }
-    if (!state.rows.length || !state.prefs.rsi) return;
-
-    const rows = state.rows;
-    const labels = rows.map((row) => formatChartLabel(row.timestamp));
-    const thresholds = rows.map(() => 70);
-    const lowerThresholds = rows.map(() => 30);
-
-    state.charts.rsi = new Chart(el.rsiChart.getContext("2d"), {
-      type: "line",
-      data: {
-        labels,
-        datasets: [
-          {
-            label: "RSI",
-            data: rows.map((row) => row.rsi_14),
-            borderColor: ACCENT,
-            borderWidth: 1.5,
-            pointRadius: 0,
-            pointHoverRadius: 3,
-            fill: false,
-            tension: 0.16,
-            spanGaps: true,
-            order: 3,
-          },
-          {
-            label: "70",
-            data: thresholds,
-            borderColor: "#cbd2dc",
-            borderWidth: 1,
-            borderDash: [4, 4],
-            pointRadius: 0,
-            fill: false,
-            order: 1,
-          },
-          {
-            label: "30",
-            data: lowerThresholds,
-            borderColor: "#cbd2dc",
-            borderWidth: 1,
-            borderDash: [4, 4],
-            pointRadius: 0,
-            fill: false,
-            order: 1,
-          },
-        ],
-      },
-      options: baseOptions({
-        scales: {
-          x: {
-            grid: { display: false },
-            border: { color: "#e2e5ea" },
-            ticks: {
-              color: "#7c8795",
-              maxTicksLimit: 8,
-              maxRotation: 0,
-              autoSkip: true,
-              font: { size: 10 },
-            },
-          },
-          y: {
-            min: 0,
-            max: 100,
-            grid: { color: "#eef0f3" },
-            border: { display: false },
-            ticks: {
-              color: "#7c8795",
-              stepSize: 25,
-              font: { size: 10 },
-              callback: (value) => `${value}`,
-            },
-          },
-        },
-      }),
-    });
-  }
-
-  function renderMacdChart() {
-    if (state.charts.macd) {
-      state.charts.macd.destroy();
-      state.charts.macd = null;
-    }
-    if (!state.rows.length || !state.prefs.macd) return;
-
-    const rows = state.rows;
-    const labels = rows.map((row) => formatChartLabel(row.timestamp));
-    const histogram = rows.map((row) => row.macd_hist);
-    const histogramColours = histogram.map((value) =>
-      Number(value) >= 0 ? "rgba(19, 114, 77, 0.35)" : "rgba(180, 35, 24, 0.35)"
-    );
-
-    state.charts.macd = new Chart(el.macdChart.getContext("2d"), {
-      type: "bar",
-      data: {
-        labels,
-        datasets: [
-          {
-            type: "bar",
-            label: "Histogram",
-            data: histogram,
-            backgroundColor: histogramColours,
-            borderWidth: 0,
-            barPercentage: 0.7,
-            categoryPercentage: 0.8,
-            order: 2,
-          },
-          {
-            type: "line",
-            label: "MACD",
-            data: rows.map((row) => row.macd),
-            borderColor: ACCENT,
-            borderWidth: 1.4,
-            pointRadius: 0,
-            pointHoverRadius: 3,
-            fill: false,
-            tension: 0.16,
-            spanGaps: true,
-            order: 1,
-          },
-          {
-            type: "line",
-            label: "Signal",
-            data: rows.map((row) => row.macd_signal),
-            borderColor: "#d97706",
-            borderWidth: 1.2,
-            borderDash: [4, 3],
-            pointRadius: 0,
-            pointHoverRadius: 3,
-            fill: false,
-            tension: 0.16,
-            spanGaps: true,
-            order: 1,
-          },
-        ],
-      },
-      options: baseOptions(),
     });
   }
 
@@ -798,8 +661,6 @@
     }
     syncToggleState();
     renderPriceChart();
-    renderRsiChart();
-    renderMacdChart();
   }
 
   /* -------------------------------- Data flow ------------------------------- */
@@ -817,42 +678,10 @@
         el.universeList.appendChild(option);
       }
 
-      renderQuickPicks();
+      renderWatchlist();
+      renderStockList();
     } catch {
-      el.quickAssets.innerHTML = '<span class="quick-placeholder">Universe unavailable.</span>';
-    }
-  }
-
-  function renderQuickPicks() {
-    const picks = state.universe
-      .filter((asset) => asset.quick_pick)
-      .sort((a, b) => (a.quick_pick_order ?? 0) - (b.quick_pick_order ?? 0));
-
-    el.quickAssets.replaceChildren();
-    if (!picks.length) {
-      const span = document.createElement("span");
-      span.className = "quick-placeholder";
-      span.textContent = "No quick picks configured.";
-      el.quickAssets.appendChild(span);
-      return;
-    }
-
-    for (const asset of picks) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "chip";
-      button.textContent = asset.symbol;
-      button.title = `${asset.name} · ${asset.asset_type}`;
-      button.dataset.symbol = asset.symbol;
-      if (asset.symbol === state.symbol) button.classList.add("active");
-      button.addEventListener("click", () => selectAsset(asset.symbol));
-      el.quickAssets.appendChild(button);
-    }
-  }
-
-  function markActiveChip() {
-    for (const chip of el.quickAssets.querySelectorAll(".chip")) {
-      chip.classList.toggle("active", chip.dataset.symbol === state.symbol);
+      el.stockList.innerHTML = '<span class="placeholder">Universe unavailable.</span>';
     }
   }
 
@@ -874,7 +703,7 @@
     if (state.loading) return;
     state.symbol = symbol;
     el.symbolInput.value = symbol;
-    markActiveChip();
+    markActive();
     setChartTitle();
     setFormStatus(`Showing saved data for ${symbol}. Sync to refresh.`, "info");
     refresh({ silent: true });
@@ -948,10 +777,10 @@
     state.symbol = symbol;
     state.timeframe = timeframe;
     el.symbolInput.value = symbol;
-    markActiveChip();
+    markActive();
     setChartTitle();
     setLoading(true);
-    setFormStatus(`Syncing ${symbol} (${timeframe}) and training Random Forest models…`, "working");
+    setFormStatus(`Syncing ${symbol} (${timeframe}) and training the Random Forest classifier…`, "working");
 
     try {
       const result = await api("/api/sync", {
@@ -974,6 +803,7 @@
   }
 
   el.form.addEventListener("submit", handleSubmit);
+  el.stockFilter.addEventListener("input", renderStockList);
 
   for (const input of document.querySelectorAll('input[name="timeframe"]')) {
     input.addEventListener("change", () => {
@@ -987,16 +817,6 @@
   for (const button of document.querySelectorAll("[data-chart-type]")) {
     button.addEventListener("click", () => {
       state.prefs.chartType = button.dataset.chartType;
-      savePrefs();
-      syncToggleState();
-      renderCharts();
-    });
-  }
-
-  for (const button of document.querySelectorAll("[data-overlay]")) {
-    button.addEventListener("click", () => {
-      const key = button.dataset.overlay;
-      state.prefs[key] = !state.prefs[key];
       savePrefs();
       syncToggleState();
       renderCharts();

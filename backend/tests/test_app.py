@@ -24,13 +24,13 @@ def prediction_row(direction=1, probability=0.60):
 
 
 def test_serialize_prediction_uses_neutral_label_at_or_below_threshold():
-    neutral = _serialize_prediction(prediction_row(direction=1, probability=0.52))
+    neutral = _serialize_prediction(prediction_row(direction=1, probability=0.55))
     assert neutral["direction_label"] == "neutral"
     assert neutral["direction"] == "up"
 
 
 def test_serialize_prediction_keeps_direction_above_threshold():
-    assert _serialize_prediction(prediction_row(direction=1, probability=0.53))["direction_label"] == "up"
+    assert _serialize_prediction(prediction_row(direction=1, probability=0.56))["direction_label"] == "up"
     assert _serialize_prediction(prediction_row(direction=0, probability=0.60))["direction_label"] == "down"
 
 

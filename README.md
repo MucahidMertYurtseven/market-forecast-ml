@@ -16,8 +16,8 @@ The application is intentionally **BIST100-only**:
   `XU100.IS` index. That is 101 allowlisted symbols in total.
 - The backend rejects US stocks, crypto, commodities and forex tickers with
   `400 validation_error`.
-- The dashboard shows nine curated quick picks; the other constituents are available through
-  the full symbol/company search and are created on demand when first synced.
+- The dashboard has a bookmarkable watchlist plus a searchable browse list covering every
+  constituent. Assets are created on demand when first synced.
 
 Borsa Istanbul reviews BIST100 membership quarterly. When the index changes, update
 `backend/market_universe.py`, `database/seed.sql` and the tests together.
@@ -39,13 +39,13 @@ Borsa Istanbul reviews BIST100 membership quarterly. When the index changes, upd
 - Chronological 80/20 holdout split; no random shuffling and no look-ahead leakage.
 - Metrics persisted in PostgreSQL: accuracy, precision, recall, F1, RMSE, MAE, R².
 - Realized returns backfilled automatically when the next bar arrives.
-- Neutral presentation: classifier confidence at or below **52%** is shown as `Neutral`
+- Neutral presentation: classifier confidence at or below **55%** is shown as `Neutral`
   instead of a forced `Up`/`Down`. The raw model output is still returned by the API.
-- Light, neutral dashboard with:
-  - nine quick-pick assets plus search across all 100 stocks,
-  - RSI/MACD indicator strip with 30/70 RSI thresholds,
-  - toggleable price, RSI and MACD panels,
-  - line/candlestick price chart switch,
+- Dark, focused dashboard with:
+  - a bookmarkable watchlist stored in the browser plus search/browse across all 100 stocks,
+  - last close, next direction, confidence and accuracy cards,
+  - a collapsed "Model inputs" section with the latest RSI/MACD values,
+  - a single line/candlestick price chart,
   - SMA 20/50, EMA 12 and Bollinger overlays,
   - preferences persisted in `localStorage`, all chart times in UTC.
 - Docker Compose stack: PostgreSQL 16 + Gunicorn/Flask.
@@ -174,8 +174,8 @@ Open <http://localhost:5000>.
 
 ### 3. Create the first forecast
 
-Use the dashboard: pick a quick pick or search a company, choose `1d` or `1h`, click
-**Sync & forecast**.
+Use the dashboard: pick a stock from the watchlist or browse list (or search a company),
+choose `1d` or `1h`, click **Sync & forecast**.
 
 Or use the API:
 
@@ -295,7 +295,7 @@ Response (abridged):
 }
 ```
 
-`direction_label` is `neutral` when `direction_probability <= 0.52`; otherwise it matches
+`direction_label` is `neutral` when `direction_probability <= 0.55`; otherwise it matches
 `direction`.
 
 ### `GET /api/market-data/<symbol>`
@@ -468,9 +468,10 @@ The PostgreSQL container must be running. The Compose app service overrides `DB_
   `SYMBOL_TIMEFRAME_regression.pkl`.
 - **Minimum data:** 300 bars, 120 complete labeled rows.
 
-Direction and expected return come from independent models, so they may occasionally
-disagree. Confidence at or below 52% is presented as `Neutral`; this is a presentation rule,
-not a third model class. The full methodology, formulas and limitations are in
+The dashboard surfaces the classifier direction, confidence and accuracy only; the
+regressor remains part of the training pipeline for API experiments but is not shown in the
+UI. Confidence at or below 55% is presented as `Neutral`; this is a presentation rule, not a
+third model class. The full methodology, formulas and limitations are in
 [docs/ml_methodology.md](docs/ml_methodology.md).
 
 ## Operations

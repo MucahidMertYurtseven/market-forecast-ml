@@ -39,7 +39,7 @@ MIN_HISTORY_ROWS = 300
 MIN_TRAIN_ROWS = 120
 TRAIN_RATIO = 0.80
 RANDOM_STATE = 42
-NEUTRAL_CONFIDENCE_MAX = 0.52
+NEUTRAL_CONFIDENCE_MAX = 0.55
 
 
 def direction_label(direction: int, confidence: float) -> str:

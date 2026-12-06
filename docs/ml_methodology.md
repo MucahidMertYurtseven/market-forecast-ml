@@ -132,7 +132,7 @@ The classifier always produces a raw `predicted_direction`. For the dashboard, t
 returns `direction_label`:
 
 ```text
-direction_label = "neutral"                      if direction_probability <= 0.52
+direction_label = "neutral"                      if direction_probability <= 0.55
                 = "up" or "down"                 otherwise
 ```
 
