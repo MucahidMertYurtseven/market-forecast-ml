@@ -40,7 +40,6 @@ Borsa İstanbul (BIST 100) hisseleri için Yahoo Finance (`yfinance`) üzerinden
 ├── database/
 │   ├── schema.sql             # Veritabanı tabloları, indeksler ve kısıtlar
 │   └── seed.sql               # Başlangıç BIST 100 varlık kayıtları
-├── docs/                      # Mimari, veritabanı ve ML metodoloji notları
 ├── docker-compose.yml         # Uygulama ve PostgreSQL servis tanımları
 ├── .env.example               # Örnek ortam değişkenleri şablonu
 └── README.md
