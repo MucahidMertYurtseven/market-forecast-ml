@@ -44,3 +44,11 @@ Borsa İstanbul (BIST 100) hisseleri için Yahoo Finance (`yfinance`) üzerinden
 ├── .env.example               # Örnek ortam değişkenleri şablonu
 └── README.md
 ```
+
+## Kurulum ve Çalıştırma
+
+1. **Projeyi indirin ve ortam dosyasını oluşturun:**
+   ```bash
+   git clone [https://github.com/MucahidMertYUrtseven/market-forecast-ml.git](https://github.com/MucahidMertYUrtseven/market-forecast-ml.git)
+   cd market-forecast-ml
+   cp .env.example .env
