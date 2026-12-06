@@ -2,7 +2,6 @@
   "use strict";
 
   const MAX_SUGGESTIONS = 8;
-  const ACCENT = "#f4f4f5";
   const BOOKMARK_SVG =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"></path></svg>';
 
@@ -581,17 +580,6 @@
     }
   }
 
-  function chartGradient(context) {
-    const { ctx, chartArea } = context.chart;
-    if (!chartArea) return "rgba(244, 244, 245, 0.08)";
-
-    const gradient = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-    gradient.addColorStop(0, "rgba(244, 244, 245, 0.22)");
-    gradient.addColorStop(0.55, "rgba(244, 244, 245, 0.06)");
-    gradient.addColorStop(1, "rgba(244, 244, 245, 0)");
-    return gradient;
-  }
-
   function chartOptions() {
     const compact = window.innerWidth < 640;
 
@@ -652,6 +640,9 @@
 
     const labels = state.rows.map((row) => formatAxisLabel(row.timestamp));
     const closes = state.rows.map((row) => row.close);
+    const firstClose = Number(state.rows[0].close);
+    const lastClose = Number(state.rows[state.rows.length - 1].close);
+    const lineColor = lastClose >= firstClose ? "#22c55e" : "#ef4444";
 
     state.chart = new Chart(el.priceChart.getContext("2d"), {
       type: "line",
@@ -661,15 +652,14 @@
           {
             label: "Close",
             data: closes,
-            borderColor: ACCENT,
-            backgroundColor: chartGradient,
+            borderColor: lineColor,
             borderWidth: 1.8,
-            fill: true,
+            fill: false,
             tension: 0.3,
             pointRadius: 0,
             pointHoverRadius: 4,
             pointHoverBackgroundColor: "#000000",
-            pointHoverBorderColor: ACCENT,
+            pointHoverBorderColor: lineColor,
             pointHoverBorderWidth: 2,
             spanGaps: true,
           },
