@@ -10,12 +10,7 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="BIST100 Forecast home">
-      <span class="brand-mark" aria-hidden="true">MF</span>
-      <span class="brand-copy">
-        <strong>BIST100 Forecast</strong>
-      </span>
-    </a>
+    <a class="brand" href="/" aria-label="BIST100 Forecast home">BIST100 Forecast</a>
     <div class="user-menu">
       <span class="username">@{{ username }}</span>
       <form method="post" action="{{ url_for('logout') }}">
@@ -25,105 +20,106 @@
   </header>
 
   <main class="app-shell">
-    <section class="control-card" aria-labelledby="controls-title">
-      <div class="control-copy">
-        <h1 id="controls-title">Will the next bar close up or down?</h1>
-        <p>Search a BIST100 stock, sync market data, and predict the next trading day direction.</p>
-      </div>
+    <section class="workspace" aria-label="Forecast workspace">
+      <div class="workspace-head">
+        <form id="forecast-form" class="search-form" autocomplete="off">
+          <div class="symbol-search" id="symbol-search">
+            <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="m20 20-3.2-3.2"></path>
+            </svg>
+            <label class="sr-only" for="symbol-input">Search BIST100 stocks</label>
+            <input id="symbol-input" name="symbol" type="text" value="XU100.IS"
+                   placeholder="Search a BIST100 stock"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false"
+                   aria-controls="symbol-suggestions"
+                   autocomplete="off" spellcheck="false" maxlength="32" required>
+            <div id="symbol-suggestions" class="suggestions" role="listbox" hidden></div>
+          </div>
 
-      <form id="forecast-form" class="control-form">
-        <label class="field symbol-field">
-          <span>Search all 100 BIST100 stocks</span>
-          <input id="symbol-input" name="symbol" type="text" value="XU100.IS"
-                 list="universe-list" placeholder="THYAO.IS or Turkish Airlines"
-                 autocomplete="off" spellcheck="false" maxlength="32" required>
-          <datalist id="universe-list"></datalist>
-        </label>
+          <button id="active-bookmark" class="bookmark-toggle" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"></path>
+            </svg>
+            <span id="active-bookmark-label">Save</span>
+          </button>
 
-        <button id="sync-button" class="primary-button" type="submit">
-          <span class="button-label">Sync &amp; forecast</span>
-        </button>
+          <div class="head-actions">
+            <span class="pill">Daily</span>
+            <button id="sync-button" class="primary-button" type="submit">
+              <span class="button-label">Sync &amp; forecast</span>
+            </button>
+          </div>
+        </form>
         <p id="form-status" class="form-status" role="status" aria-live="polite">
           Ready. Choose a BIST100 symbol.
         </p>
-      </form>
-    </section>
+      </div>
 
-    <section class="panel watchlist-panel" aria-labelledby="watchlist-title">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">Your list</p>
-          <h2 id="watchlist-title">Watchlist</h2>
+      <div class="chart-region">
+        <div class="chart-head">
+          <h2 id="chart-title">XU100.IS</h2>
+          <span class="chart-note">Last 365 trading days</span>
         </div>
-        <span id="watchlist-count" class="subtle">0 saved</span>
-      </div>
-      <div id="watchlist-chips" class="watchlist-chips">
-        <span class="placeholder">Bookmark stocks from the list below to build your watchlist.</span>
-      </div>
-    </section>
-
-    <details class="browse-panel">
-      <summary>
-        <span class="browse-title">Browse BIST100 stocks</span>
-        <span class="subtle">Tap the bookmark icon to save</span>
-      </summary>
-      <div class="browse-body">
-        <input id="stock-filter" type="search" placeholder="Filter by symbol or company…" autocomplete="off" spellcheck="false">
-        <div id="stock-list" class="stock-list" role="list">
-          <span class="placeholder">Loading stocks…</span>
+        <div class="chart-wrap price-wrap">
+          <canvas id="price-chart" role="img" aria-label="Daily close price line chart"></canvas>
+          <div id="chart-empty" class="empty-state">Run a sync to load price history.</div>
         </div>
       </div>
-    </details>
 
-    <section class="kpi-grid" aria-label="Forecast summary">
-      <article class="kpi-card">
-        <span class="kpi-label">Last close</span>
-        <strong id="kpi-price" class="kpi-value">—</strong>
-        <span id="kpi-price-meta" class="kpi-meta">No data loaded</span>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Next move</span>
-        <strong id="kpi-direction" class="kpi-value">—</strong>
-        <span id="kpi-direction-meta" class="kpi-meta">Awaiting sync</span>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Confidence</span>
-        <strong id="kpi-confidence" class="kpi-value">—</strong>
-        <span id="kpi-confidence-meta" class="kpi-meta">Neutral at or below 55%</span>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Accuracy</span>
-        <strong id="kpi-accuracy" class="kpi-value">—</strong>
-        <span id="kpi-accuracy-meta" class="kpi-meta">Test accuracy</span>
-      </article>
-    </section>
-
-    <section class="chart-panel" aria-labelledby="chart-title">
-      <div class="panel-heading chart-heading">
-        <div>
-          <p class="eyebrow">Price action</p>
-          <h2 id="chart-title">XU100.IS · Daily</h2>
+      <section class="metrics-strip" aria-label="Forecast summary">
+        <div class="metric">
+          <span class="metric-label">Last Close</span>
+          <strong id="kpi-price" class="metric-value">—</strong>
+          <span id="kpi-price-meta" class="metric-meta">No data loaded</span>
         </div>
-        <div class="chart-toolbar">
-          <div class="toggle-group" role="group" aria-label="Price chart type">
-            <button type="button" class="toggle" data-chart-type="candles" aria-pressed="true">Candles</button>
-            <button type="button" class="toggle" data-chart-type="line" aria-pressed="false">Line</button>
+        <div class="metric">
+          <span class="metric-label">Next Move</span>
+          <strong id="kpi-direction" class="metric-value">—</strong>
+          <span id="kpi-direction-meta" class="metric-meta">Awaiting sync</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Confidence</span>
+          <strong id="kpi-confidence" class="metric-value">—</strong>
+          <span id="kpi-confidence-meta" class="metric-meta">Neutral at or below 55%</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Accuracy</span>
+          <strong id="kpi-accuracy" class="metric-value">—</strong>
+          <span id="kpi-accuracy-meta" class="metric-meta">Test accuracy</span>
+        </div>
+      </section>
+
+      <div class="watch-drawer">
+        <div class="watch-head">
+          <div>
+            <p class="eyebrow">Your list</p>
+            <h2 id="watchlist-title">Watchlist</h2>
           </div>
+          <span id="watchlist-count" class="subtle">0 saved</span>
         </div>
-      </div>
-      <p class="chart-note">Last 365 trading days</p>
+        <div id="watchlist-chips" class="watchlist-chips">
+          <span class="placeholder">Save a stock with the bookmark button to build your watchlist.</span>
+        </div>
 
-      <div class="chart-wrap price-wrap">
-        <canvas id="price-chart" role="img" aria-label="Price chart"></canvas>
-        <div id="chart-empty" class="empty-state">Run a sync to load price history.</div>
+        <details class="browse-panel">
+          <summary>
+            <span class="browse-title">Browse BIST100 stocks</span>
+            <span class="subtle">Tap the bookmark to save</span>
+          </summary>
+          <div class="browse-body">
+            <input id="stock-filter" type="search" placeholder="Filter by symbol or company…" autocomplete="off" spellcheck="false">
+            <div id="stock-list" class="stock-list" role="list">
+              <span class="placeholder">Loading stocks…</span>
+            </div>
+          </div>
+        </details>
       </div>
     </section>
 
     <section class="panel history-panel" aria-labelledby="history-title">
       <div class="panel-heading">
-        <div>
-          <h2 id="history-title">Recent predictions</h2>
-        </div>
+        <h2 id="history-title">Recent predictions</h2>
         <span class="subtle">Newest first</span>
       </div>
       <div class="table-wrap">

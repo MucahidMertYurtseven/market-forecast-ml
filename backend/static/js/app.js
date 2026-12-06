@@ -1,25 +1,28 @@
 (() => {
   "use strict";
 
-  const PREFS_KEY = "bist100-forecast-prefs";
-  const DEFAULT_PREFS = {
-    chartType: "candles",
-  };
+  const MAX_SUGGESTIONS = 8;
+  const ACCENT = "#f4f4f5";
+  const BOOKMARK_SVG =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"></path></svg>';
 
   const state = {
     symbol: "XU100.IS",
     universe: [],
     rows: [],
-    prefs: loadPrefs(),
     watchlist: [],
-    charts: { price: null },
+    chart: null,
     loading: false,
+    suggestionIndex: -1,
   };
 
   const el = {
     form: document.getElementById("forecast-form"),
+    symbolSearch: document.getElementById("symbol-search"),
     symbolInput: document.getElementById("symbol-input"),
-    universeList: document.getElementById("universe-list"),
+    suggestions: document.getElementById("symbol-suggestions"),
+    activeBookmark: document.getElementById("active-bookmark"),
+    activeBookmarkLabel: document.getElementById("active-bookmark-label"),
     syncButton: document.getElementById("sync-button"),
     formStatus: document.getElementById("form-status"),
     watchlistChips: document.getElementById("watchlist-chips"),
@@ -52,6 +55,12 @@
     timeZone: "UTC",
   });
 
+  const axisFormatter = new Intl.DateTimeFormat("en-GB", {
+    month: "short",
+    day: "2-digit",
+    timeZone: "UTC",
+  });
+
   const dateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
     year: "numeric",
     month: "short",
@@ -61,29 +70,6 @@
     hour12: false,
     timeZone: "UTC",
   });
-
-  const UP_COLOR = "#26a69a";
-  const DOWN_COLOR = "#ef5350";
-  const ACCENT = "#e6e8eb";
-  const BOOKMARK_SVG =
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"></path></svg>';
-
-  function loadPrefs() {
-    try {
-      const stored = JSON.parse(window.localStorage.getItem(PREFS_KEY) || "{}");
-      return { ...DEFAULT_PREFS, ...stored };
-    } catch {
-      return { ...DEFAULT_PREFS };
-    }
-  }
-
-  function savePrefs() {
-    try {
-      window.localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs));
-    } catch {
-      /* Storage may be unavailable; preferences then last for the session. */
-    }
-  }
 
   const isNumber = (value) =>
     value !== null && value !== undefined && !Number.isNaN(Number(value));
@@ -114,16 +100,16 @@
     return Number.isNaN(date.getTime()) ? "—" : dailyFormatter.format(date);
   };
 
-  const formatChartLabel = (value) => {
+  const formatAxisLabel = (value) => {
     if (!value) return "";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "" : dailyFormatter.format(date);
+    return Number.isNaN(date.getTime()) ? "" : axisFormatter.format(date);
   };
 
   const setKpi = (node, text, tone = "") => {
     if (!node) return;
     node.textContent = text;
-    node.className = `kpi-value${tone ? ` ${tone}` : ""}`;
+    node.className = `metric-value${tone ? ` ${tone}` : ""}`;
   };
 
   function setFormStatus(message, tone = "info") {
@@ -141,16 +127,7 @@
   }
 
   function setChartTitle() {
-    el.chartTitle.textContent = `${state.symbol} · Daily`;
-  }
-
-  function syncToggleState() {
-    for (const button of document.querySelectorAll("[data-chart-type]")) {
-      button.setAttribute(
-        "aria-pressed",
-        String(state.prefs.chartType === button.dataset.chartType)
-      );
-    }
+    el.chartTitle.textContent = state.symbol;
   }
 
   async function api(path, options = {}) {
@@ -181,6 +158,16 @@
 
   const isFavorite = (symbol) => state.watchlist.includes(symbol);
 
+  function updateActiveBookmark() {
+    const active = isFavorite(state.symbol);
+    el.activeBookmark.classList.toggle("active", active);
+    el.activeBookmark.setAttribute("aria-pressed", String(active));
+    el.activeBookmarkLabel.textContent = active ? "Saved" : "Save";
+    el.activeBookmark.title = active
+      ? `Remove ${state.symbol} from watchlist`
+      : `Add ${state.symbol} to watchlist`;
+  }
+
   async function toggleFavorite(symbol) {
     const active = isFavorite(symbol);
     try {
@@ -200,6 +187,7 @@
     } catch (error) {
       setFormStatus(error.message, "error");
     }
+    updateActiveBookmark();
   }
 
   function renderWatchlist() {
@@ -210,7 +198,7 @@
     if (!assets.length) {
       const span = document.createElement("span");
       span.className = "placeholder";
-      span.textContent = "Bookmark stocks from the list below to build your watchlist.";
+      span.textContent = "Save a stock with the bookmark button to build your watchlist.";
       el.watchlistChips.appendChild(span);
       return;
     }
@@ -322,13 +310,159 @@
     for (const node of document.querySelectorAll(".watch-select, .stock-select")) {
       node.classList.toggle("active", node.dataset.symbol === state.symbol);
     }
+    updateActiveBookmark();
+  }
+
+  /* ---------------------------- Autocomplete ----------------------------- */
+
+  function matchingAssets(query) {
+    const value = query.trim().toLowerCase();
+    if (!value) return [];
+
+    const starts = [];
+    const contains = [];
+    for (const asset of state.universe) {
+      const symbol = asset.symbol.toLowerCase();
+      const name = asset.name.toLowerCase();
+      if (symbol.startsWith(value)) {
+        starts.push(asset);
+      } else if (symbol.includes(value) || name.includes(value)) {
+        contains.push(asset);
+      }
+    }
+    return [...starts, ...contains].slice(0, MAX_SUGGESTIONS);
+  }
+
+  function hideSuggestions() {
+    el.suggestions.hidden = true;
+    el.suggestions.replaceChildren();
+    el.symbolInput.setAttribute("aria-expanded", "false");
+    el.symbolInput.removeAttribute("aria-activedescendant");
+    state.suggestionIndex = -1;
+  }
+
+  function renderSuggestions() {
+    const query = el.symbolInput.value;
+    if (!query.trim()) {
+      hideSuggestions();
+      return;
+    }
+
+    const assets = matchingAssets(query);
+    el.suggestions.replaceChildren();
+    state.suggestionIndex = -1;
+    el.symbolInput.removeAttribute("aria-activedescendant");
+
+    if (!assets.length) {
+      const empty = document.createElement("div");
+      empty.className = "suggestion-empty";
+      empty.textContent = "No BIST100 stocks match that search.";
+      el.suggestions.appendChild(empty);
+    } else {
+      assets.forEach((asset, index) => {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.className = "suggestion";
+        option.id = `suggestion-${index}`;
+        option.dataset.symbol = asset.symbol;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+
+        const symbol = document.createElement("span");
+        symbol.className = "suggestion-symbol";
+        symbol.textContent = asset.symbol;
+
+        const name = document.createElement("span");
+        name.className = "suggestion-name";
+        name.textContent = asset.name;
+
+        option.append(symbol, name);
+        option.addEventListener("mousedown", (event) => event.preventDefault());
+        option.addEventListener("click", () => chooseSuggestion(asset.symbol));
+        el.suggestions.appendChild(option);
+      });
+    }
+
+    el.suggestions.hidden = false;
+    el.symbolInput.setAttribute("aria-expanded", "true");
+  }
+
+  function moveSuggestion(delta) {
+    const options = [...el.suggestions.querySelectorAll(".suggestion")];
+    if (!options.length) return;
+
+    const start =
+      state.suggestionIndex < 0
+        ? delta > 0 ? 0 : options.length - 1
+        : state.suggestionIndex + delta;
+    const next = (start + options.length) % options.length;
+    state.suggestionIndex = next;
+
+    options.forEach((option, index) => {
+      const active = index === next;
+      option.classList.toggle("active", active);
+      option.setAttribute("aria-selected", String(active));
+    });
+
+    const active = options[next];
+    el.symbolInput.setAttribute("aria-activedescendant", active.id);
+    active.scrollIntoView({ block: "nearest" });
+  }
+
+  function chooseSuggestion(symbol) {
+    hideSuggestions();
+    selectAsset(symbol);
+  }
+
+  function handleSymbolKeydown(event) {
+    const open = !el.suggestions.hidden;
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!open) renderSuggestions();
+      if (!el.suggestions.hidden) moveSuggestion(1);
+      return;
+    }
+
+    if (event.key === "ArrowUp") {
+      if (!open) return;
+      event.preventDefault();
+      moveSuggestion(-1);
+      return;
+    }
+
+    if (event.key === "Escape") {
+      if (open) {
+        event.preventDefault();
+        hideSuggestions();
+      }
+      return;
+    }
+
+    if (event.key === "Tab") {
+      hideSuggestions();
+      return;
+    }
+
+    if (event.key === "Enter" && open) {
+      const options = [...el.suggestions.querySelectorAll(".suggestion")];
+      if (state.suggestionIndex >= 0 && options[state.suggestionIndex]) {
+        event.preventDefault();
+        chooseSuggestion(options[state.suggestionIndex].dataset.symbol);
+      } else if (options.length === 1) {
+        event.preventDefault();
+        chooseSuggestion(options[0].dataset.symbol);
+      } else {
+        hideSuggestions();
+      }
+    }
   }
 
   /* ------------------------------ Rendering ------------------------------ */
 
   function resetMarketPanel(message = "Run a sync to load price history.") {
     state.rows = [];
-    destroyCharts();
+    destroyChart();
     setKpi(el.kpiPrice, "—");
     el.kpiPriceMeta.textContent = "No data loaded";
     el.chartEmpty.hidden = false;
@@ -364,10 +498,10 @@
     const latest = rows[rows.length - 1];
 
     setKpi(el.kpiPrice, formatPrice(latest.close));
-    el.kpiPriceMeta.textContent = `${market.asset.name} · Daily · ${formatShortDate(latest.timestamp)}`;
+    el.kpiPriceMeta.textContent = `${market.asset.name} · ${formatShortDate(latest.timestamp)}`;
     el.chartEmpty.hidden = true;
 
-    renderCharts();
+    renderChart();
   }
 
   function directionTone(label) {
@@ -438,61 +572,73 @@
     }
   }
 
-  /* -------------------------------- Charts -------------------------------- */
+  /* -------------------------------- Chart -------------------------------- */
 
-  function destroyCharts() {
-    for (const key of Object.keys(state.charts)) {
-      if (state.charts[key]) {
-        state.charts[key].destroy();
-        state.charts[key] = null;
-      }
+  function destroyChart() {
+    if (state.chart) {
+      state.chart.destroy();
+      state.chart = null;
     }
   }
 
-  const tooltipOptions = {
-    backgroundColor: "#1b1f27",
-    titleColor: "#d7dae0",
-    bodyColor: "#8b909c",
-    borderColor: "#323844",
-    borderWidth: 1,
-    padding: 10,
-    displayColors: false,
-    callbacks: {
-      label: (item) => {
-        const value = item.parsed?.y;
-        return `${item.dataset.label}: ${formatPrice(value)}`;
-      },
-    },
-  };
+  function chartGradient(context) {
+    const { ctx, chartArea } = context.chart;
+    if (!chartArea) return "rgba(244, 244, 245, 0.08)";
 
-  function baseOptions() {
+    const gradient = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+    gradient.addColorStop(0, "rgba(244, 244, 245, 0.22)");
+    gradient.addColorStop(0.55, "rgba(244, 244, 245, 0.06)");
+    gradient.addColorStop(1, "rgba(244, 244, 245, 0)");
+    return gradient;
+  }
+
+  function chartOptions() {
+    const compact = window.innerWidth < 640;
+
     return {
       responsive: true,
       maintainAspectRatio: false,
-      animation: { duration: 220 },
+      animation: { duration: 280 },
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: { display: false },
-        tooltip: tooltipOptions,
+        tooltip: {
+          backgroundColor: "#141418",
+          titleColor: "#f4f4f5",
+          bodyColor: "#a1a1aa",
+          borderColor: "#2c2c32",
+          borderWidth: 1,
+          padding: 12,
+          cornerRadius: 10,
+          displayColors: false,
+          callbacks: {
+            title: (items) => {
+              const row = state.rows[items[0]?.dataIndex];
+              return row ? formatTarget(row.timestamp) : "";
+            },
+            label: (item) => `Close · ${formatPrice(item.parsed.y)}`,
+          },
+        },
       },
       scales: {
         x: {
           grid: { display: false },
-          border: { color: "#323844" },
+          border: { color: "#1f1f23" },
           ticks: {
-            color: "#787b86",
-            maxTicksLimit: 8,
+            color: "#52525b",
+            maxTicksLimit: compact ? 4 : 7,
             maxRotation: 0,
             autoSkip: true,
-            font: { size: 10 },
+            font: { size: compact ? 9 : 10 },
           },
         },
         y: {
-          grid: { color: "#1c2028" },
+          grid: { color: "rgba(244, 244, 245, 0.05)" },
           border: { display: false },
           ticks: {
-            color: "#787b86",
-            font: { size: 10 },
+            color: "#52525b",
+            maxTicksLimit: compact ? 4 : 5,
+            font: { size: compact ? 9 : 10 },
             callback: (value) => formatPrice(value),
           },
         },
@@ -500,66 +646,14 @@
     };
   }
 
-  function candlePlugin(rows) {
-    return {
-      id: "bistCandleRenderer",
-      afterDatasetsDraw(chart) {
-        if (state.prefs.chartType !== "candles") return;
-        const { ctx, chartArea } = chart;
-        if (!chartArea || !rows.length) return;
-
-        const xScale = chart.scales.x;
-        const yScale = chart.scales.y;
-        const spacing = chartArea.width / Math.max(1, rows.length - 1);
-        const bodyWidth = Math.max(1.5, Math.min(10, spacing * 0.62));
-
-        ctx.save();
-        for (let index = 0; index < rows.length; index += 1) {
-          const row = rows[index];
-          const open = Number(row.open);
-          const close = Number(row.close);
-          const high = Number(row.high);
-          const low = Number(row.low);
-          if (![open, close, high, low].every(Number.isFinite)) continue;
-
-          const x = xScale.getPixelForValue(index);
-          const yHigh = yScale.getPixelForValue(high);
-          const yLow = yScale.getPixelForValue(low);
-          const yOpen = yScale.getPixelForValue(open);
-          const yClose = yScale.getPixelForValue(close);
-          const isUp = close >= open;
-          const colour = isUp ? UP_COLOR : DOWN_COLOR;
-
-          ctx.strokeStyle = colour;
-          ctx.fillStyle = colour;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(x, yHigh);
-          ctx.lineTo(x, yLow);
-          ctx.stroke();
-
-          const bodyTop = Math.min(yOpen, yClose);
-          const bodyHeight = Math.max(1, Math.abs(yClose - yOpen));
-          ctx.fillRect(x - bodyWidth / 2, bodyTop, bodyWidth, bodyHeight);
-        }
-        ctx.restore();
-      },
-    };
-  }
-
-  function renderPriceChart() {
-    if (state.charts.price) {
-      state.charts.price.destroy();
-      state.charts.price = null;
-    }
+  function renderChart() {
+    destroyChart();
     if (!state.rows.length) return;
 
-    const rows = state.rows;
-    const labels = rows.map((row) => formatChartLabel(row.timestamp));
-    const closes = rows.map((row) => row.close);
-    const lineMode = state.prefs.chartType === "line";
+    const labels = state.rows.map((row) => formatAxisLabel(row.timestamp));
+    const closes = state.rows.map((row) => row.close);
 
-    state.charts.price = new Chart(el.priceChart.getContext("2d"), {
+    state.chart = new Chart(el.priceChart.getContext("2d"), {
       type: "line",
       data: {
         labels,
@@ -567,47 +661,30 @@
           {
             label: "Close",
             data: closes,
-            borderColor: lineMode ? ACCENT : "rgba(0,0,0,0)",
-            backgroundColor: "rgba(0,0,0,0)",
-            borderWidth: lineMode ? 2 : 0,
+            borderColor: ACCENT,
+            backgroundColor: chartGradient,
+            borderWidth: 1.8,
+            fill: true,
+            tension: 0.3,
             pointRadius: 0,
-            pointHoverRadius: lineMode ? 3 : 0,
-            fill: false,
-            tension: 0.16,
+            pointHoverRadius: 4,
+            pointHoverBackgroundColor: "#000000",
+            pointHoverBorderColor: ACCENT,
+            pointHoverBorderWidth: 2,
             spanGaps: true,
-            order: 1,
           },
         ],
       },
-      options: baseOptions(),
-      plugins: [candlePlugin(rows)],
+      options: chartOptions(),
     });
   }
 
-  function renderCharts() {
-    if (!state.rows.length) {
-      destroyCharts();
-      return;
-    }
-    syncToggleState();
-    renderPriceChart();
-  }
-
-  /* -------------------------------- Data flow ------------------------------- */
+  /* ------------------------------- Data flow ------------------------------ */
 
   async function loadUniverse() {
     try {
       const payload = await api("/api/universe");
       state.universe = payload.assets || [];
-
-      el.universeList.replaceChildren();
-      for (const asset of state.universe) {
-        const option = document.createElement("option");
-        option.value = asset.symbol;
-        option.label = `${asset.name} · ${asset.asset_type}`;
-        el.universeList.appendChild(option);
-      }
-
       renderWatchlist();
       renderStockList();
     } catch {
@@ -624,6 +701,7 @@
     }
     renderWatchlist();
     renderStockList();
+    updateActiveBookmark();
   }
 
   function resolveSymbolInput(raw) {
@@ -644,6 +722,7 @@
     if (state.loading) return;
     state.symbol = symbol;
     el.symbolInput.value = symbol;
+    hideSuggestions();
     const browse = document.querySelector(".browse-panel");
     if (browse) browse.open = false;
     markActive();
@@ -696,6 +775,7 @@
     event.preventDefault();
     if (state.loading) return;
 
+    hideSuggestions();
     const symbol = resolveSymbolInput(el.symbolInput.value);
     if (!symbol) {
       setFormStatus("Enter a BIST100 symbol or company name first.", "error");
@@ -731,20 +811,23 @@
 
   el.form.addEventListener("submit", handleSubmit);
   el.stockFilter.addEventListener("input", renderStockList);
+  el.activeBookmark.addEventListener("click", () => toggleFavorite(state.symbol));
 
-  for (const button of document.querySelectorAll("[data-chart-type]")) {
-    button.addEventListener("click", () => {
-      state.prefs.chartType = button.dataset.chartType;
-      savePrefs();
-      syncToggleState();
-      renderCharts();
-    });
-  }
+  el.symbolInput.addEventListener("input", renderSuggestions);
+  el.symbolInput.addEventListener("focus", () => {
+    const value = el.symbolInput.value.trim();
+    if (value && value.toUpperCase() !== state.symbol) renderSuggestions();
+  });
+  el.symbolInput.addEventListener("keydown", handleSymbolKeydown);
+
+  document.addEventListener("click", (event) => {
+    if (!el.symbolSearch.contains(event.target)) hideSuggestions();
+  });
 
   document.addEventListener("DOMContentLoaded", async () => {
-    syncToggleState();
     await loadUniverse();
     await loadWatchlist();
+    updateActiveBookmark();
     await refresh({ silent: true });
   });
 })();
