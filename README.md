@@ -47,8 +47,43 @@ Borsa İstanbul (BIST 100) hisseleri için Yahoo Finance (`yfinance`) üzerinden
 
 ## Kurulum ve Çalıştırma
 
-1. **Projeyi indirin ve ortam dosyasını oluşturun:**
+Uygulama Docker ile paketlenmiştir; bilgisayarınızda ayrıca Python veya PostgreSQL kurulu olmasına gerek yoktur.
+
+### Gereksinimler
+- Docker ve Docker Compose
+- İlk piyasa verisi senkronizasyonu için internet bağlantısı
+
+### Adımlar
+
+1. **Projeyi bilgisayarınıza indirin ve ortam dosyasını oluşturun:**
    ```bash
    git clone [https://github.com/MucahidMertYUrtseven/market-forecast-ml.git](https://github.com/MucahidMertYUrtseven/market-forecast-ml.git)
    cd market-forecast-ml
    cp .env.example .env
+   ```
+
+2. **Konteynerleri derleyip başlatın:**
+   ```bash
+   docker compose up -d --build
+   ```
+   Bu komut PostgreSQL veritabanını ve Flask uygulamasını ayağa kaldırır. İlk açılışta veritabanı tabloları otomatik oluşturulur, başlangıç BIST 100 varlıkları eklenir ve demo hesabı tanımlanır.
+
+3. **Tarayıcıdan uygulamaya giriş yapın:**
+   **`http://localhost:5000`** adresine gidin. Hazır demo hesabıyla giriş yapabilir veya kayıt ekranından yeni bir hesap oluşturabilirsiniz:
+   - **Kullanıcı Adı:** `demo`
+   - **Şifre:** `demo123`
+
+4. **İlk tahmini çalıştırın:**
+   Üst arama çubuğundan bir BIST 100 sembolü seçin (ör. `XU100.IS` veya `THYAO.IS`) ve **Sync & forecast** butonuna tıklayın. İlk senkronizasyon geçmiş verileri indirip modeli eğittiği için 20–40 saniye sürebilir; sonraki güncellemeler yalnızca yeni günleri eklediği için çok daha hızlı tamamlanır.
+
+### Testler ve Uygulamayı Durdurma
+
+- **Birim testlerini çalıştırmak için:**
+  ```bash
+  docker compose run --rm flask_app pytest -q
+  ```
+
+- **Konteynerleri durdurmak için (veriler korunur):**
+  ```bash
+  docker compose down
+  ```
