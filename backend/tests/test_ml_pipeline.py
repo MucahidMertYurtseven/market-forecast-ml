@@ -26,13 +26,13 @@ def make_ohlcv(rows: int = 400, seed: int = 7) -> pd.DataFrame:
 
 
 def test_build_features_adds_every_feature_column():
-    engineered = build_features(make_ohlcv(), "1d")
+    engineered = build_features(make_ohlcv())
     for column in BASE_FEATURES:
         assert column in engineered.columns
 
 
 def test_target_is_the_next_day_return():
-    engineered = build_features(make_ohlcv(), "1d")
+    engineered = build_features(make_ohlcv())
     expected = (engineered["close"].shift(-1) / engineered["close"]) - 1.0
     pd.testing.assert_series_equal(
         engineered["target_pct_change"],
@@ -43,7 +43,7 @@ def test_target_is_the_next_day_return():
 
 
 def test_rsi_stays_between_zero_and_hundred():
-    engineered = build_features(make_ohlcv(), "1d")
+    engineered = build_features(make_ohlcv())
     valid_rsi = engineered["rsi_14"].dropna()
     assert not valid_rsi.empty
     assert valid_rsi.between(0.0, 100.0).all()

@@ -19,8 +19,8 @@ from market_universe import get_asset_spec, validate_bist100_symbol
 logger = logging.getLogger(__name__)
 
 OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
-FULL_PERIODS = {"1d": "10y"}
-SYNC_OVERLAP = {"1d": timedelta(days=7)}
+FULL_PERIOD = "10y"
+SYNC_OVERLAP_DAYS = 7
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9.]{1,20}$")
 
 
@@ -70,7 +70,7 @@ def fetch_ohlcv(symbol: str, timeframe: str, start: datetime | None = None) -> p
     if start is not None:
         kwargs["start"] = start.strftime("%Y-%m-%d")
     else:
-        kwargs["period"] = FULL_PERIODS[timeframe]
+        kwargs["period"] = FULL_PERIOD
 
     raw = pd.DataFrame()
     last_error: Exception | None = None
@@ -232,40 +232,64 @@ def backfill_actual_changes(cursor, asset_id: int, timeframe: str) -> int:
     """Fill actual returns for predictions whose next bar is now available."""
     cursor.execute(
         """
-        WITH candidates AS (
-            SELECT p.id,
-                   next_bar.timestamp AS next_timestamp,
-                   next_bar.close AS next_close,
-                   base_bar.close AS base_close
-            FROM predictions p
-            JOIN ohlcv_data base_bar
-              ON base_bar.asset_id = p.asset_id
-             AND base_bar.timeframe = p.timeframe
-             AND base_bar.timestamp = p.base_timestamp
-            JOIN LATERAL (
-                SELECT timestamp, close
-                FROM ohlcv_data candidate
-                WHERE candidate.asset_id = p.asset_id
-                  AND candidate.timeframe = p.timeframe
-                  AND candidate.timestamp > p.base_timestamp
-                ORDER BY candidate.timestamp ASC
-                LIMIT 1
-            ) next_bar ON TRUE
-            WHERE (p.actual_pct_change IS NULL OR p.actual_close IS NULL)
-              AND p.asset_id = %s
-              AND p.timeframe = %s
-              AND (base_bar.close <> 0)
-        )
-        UPDATE predictions AS p
-        SET actual_pct_change = (candidates.next_close / candidates.base_close) - 1,
-            actual_close = candidates.next_close,
-            target_timestamp = candidates.next_timestamp
-        FROM candidates
-        WHERE p.id = candidates.id;
+        SELECT id, base_timestamp
+        FROM predictions
+        WHERE (actual_pct_change IS NULL OR actual_close IS NULL)
+          AND asset_id = %s
+          AND timeframe = %s
+        ORDER BY base_timestamp ASC;
         """,
         (asset_id, timeframe),
     )
-    return cursor.rowcount
+    pending = cursor.fetchall()
+
+    updated = 0
+    for prediction in pending:
+        cursor.execute(
+            """
+            SELECT close
+            FROM ohlcv_data
+            WHERE asset_id = %s AND timeframe = %s AND timestamp = %s;
+            """,
+            (asset_id, timeframe, prediction["base_timestamp"]),
+        )
+        base_bar = cursor.fetchone()
+        if base_bar is None or float(base_bar["close"]) == 0:
+            continue
+
+        cursor.execute(
+            """
+            SELECT timestamp, close
+            FROM ohlcv_data
+            WHERE asset_id = %s AND timeframe = %s AND timestamp > %s
+            ORDER BY timestamp ASC
+            LIMIT 1;
+            """,
+            (asset_id, timeframe, prediction["base_timestamp"]),
+        )
+        next_bar = cursor.fetchone()
+        if next_bar is None:
+            continue
+
+        actual_pct_change = (float(next_bar["close"]) / float(base_bar["close"])) - 1.0
+        cursor.execute(
+            """
+            UPDATE predictions
+            SET actual_close = %s,
+                actual_pct_change = %s,
+                target_timestamp = %s
+            WHERE id = %s;
+            """,
+            (
+                next_bar["close"],
+                actual_pct_change,
+                next_bar["timestamp"],
+                prediction["id"],
+            ),
+        )
+        updated += 1
+
+    return updated
 
 
 def _latest_timestamp(cursor, asset_id: int, timeframe: str):
@@ -287,7 +311,7 @@ def sync_symbol(symbol: str, timeframe: str) -> dict:
 
     start = None
     if previous_latest is not None:
-        start = previous_latest - SYNC_OVERLAP[timeframe]
+        start = previous_latest - timedelta(days=SYNC_OVERLAP_DAYS)
 
     frame = fetch_ohlcv(symbol, timeframe, start=start)
 

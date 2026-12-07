@@ -43,36 +43,16 @@ CLASSIFIER_PARAMS = {
 
 BASE_FEATURES = [
     "ret_1",
-    "ret_2",
-    "ret_3",
     "ret_5",
     "ret_10",
-    "log_ret_1",
     "sma_5_ratio",
-    "sma_10_ratio",
     "sma_20_ratio",
-    "sma_50_ratio",
-    "ema_12_ratio",
-    "ema_26_ratio",
-    "ema_spread",
     "rsi_14",
-    "macd_norm",
-    "macd_signal_norm",
     "macd_hist_norm",
-    "bb_width",
     "bb_percent",
     "atr_pct",
-    "volatility_5",
-    "volatility_20",
-    "volume_change",
     "volume_sma_20_ratio",
-    "hl_range",
-    "co_change",
 ]
-
-
-def get_feature_columns(timeframe: str = "1d") -> list[str]:
-    return list(BASE_FEATURES)
 
 
 def _rsi(close: pd.Series, period: int = 14) -> pd.Series:
@@ -90,54 +70,33 @@ def _rsi(close: pd.Series, period: int = 14) -> pd.Series:
     return rsi
 
 
-def build_features(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+def build_features(frame: pd.DataFrame) -> pd.DataFrame:
     """Create leakage-free technical indicators and next-period targets."""
-    timeframe = validate_timeframe(timeframe)
-    data = frame.copy()
-    data = data.sort_index()
+    data = frame.copy().sort_index()
 
     close = data["close"].astype(float)
     high = data["high"].astype(float)
     low = data["low"].astype(float)
-    open_price = data["open"].astype(float)
 
-    for window in (1, 2, 3, 5, 10):
+    for window in (1, 5, 10):
         data[f"ret_{window}"] = close.pct_change(window)
-    data["log_ret_1"] = np.log(close / close.shift(1))
 
-    for window in (5, 10, 20, 50):
+    for window in (5, 20):
         sma = close.rolling(window, min_periods=window).mean()
         data[f"sma_{window}_ratio"] = (close / sma) - 1.0
-        if window in (20, 50):
-            data[f"sma_{window}"] = sma
 
     ema_12 = close.ewm(span=12, adjust=False, min_periods=12).mean()
     ema_26 = close.ewm(span=26, adjust=False, min_periods=26).mean()
-    data["ema_12"] = ema_12
-    data["ema_12_ratio"] = (close / ema_12) - 1.0
-    data["ema_26_ratio"] = (close / ema_26) - 1.0
-    data["ema_spread"] = (ema_12 - ema_26) / close
+    macd = ema_12 - ema_26
+    macd_signal = macd.ewm(span=9, adjust=False, min_periods=9).mean()
+    data["macd_hist_norm"] = (macd - macd_signal) / close
 
     data["rsi_14"] = _rsi(close, 14)
 
-    macd = ema_12 - ema_26
-    macd_signal = macd.ewm(span=9, adjust=False, min_periods=9).mean()
-    macd_hist = macd - macd_signal
-    data["macd"] = macd
-    data["macd_signal"] = macd_signal
-    data["macd_hist"] = macd_hist
-    data["macd_norm"] = macd / close
-    data["macd_signal_norm"] = macd_signal / close
-    data["macd_hist_norm"] = macd_hist / close
-
     mid = close.rolling(20, min_periods=20).mean()
     std = close.rolling(20, min_periods=20).std(ddof=0)
-    upper = mid + 2.0 * std
     lower = mid - 2.0 * std
-    data["bb_upper"] = upper
-    data["bb_lower"] = lower
-    band_width = (upper - lower).replace(0.0, np.nan)
-    data["bb_width"] = band_width / mid.replace(0.0, np.nan)
+    band_width = (4.0 * std).replace(0.0, np.nan)
     data["bb_percent"] = (close - lower) / band_width
 
     previous_close = close.shift(1)
@@ -152,20 +111,11 @@ def build_features(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
     atr = true_range.ewm(alpha=1.0 / 14, adjust=False, min_periods=14).mean()
     data["atr_pct"] = atr / close
 
-    data["volatility_5"] = data["ret_1"].rolling(5, min_periods=5).std()
-    data["volatility_20"] = data["ret_1"].rolling(20, min_periods=20).std()
-
     volume = data["volume"].astype(float)
-    safe_volume = volume.where(volume > 0)
-    data["volume_change"] = (
-        safe_volume.pct_change().replace([np.inf, -np.inf], np.nan).fillna(0.0)
-    )
     volume_sma_20 = volume.rolling(20, min_periods=20).mean()
-    volume_ratio = volume / volume_sma_20
-    data["volume_sma_20_ratio"] = volume_ratio.where(volume_sma_20 != 0, 1.0)
-
-    data["hl_range"] = (high - low) / close
-    data["co_change"] = (close - open_price) / open_price.replace(0.0, np.nan)
+    data["volume_sma_20_ratio"] = (volume / volume_sma_20).where(
+        volume_sma_20 != 0, 1.0
+    )
 
     next_close = close.shift(-1)
     data["target_pct_change"] = (next_close / close) - 1.0
@@ -175,8 +125,7 @@ def build_features(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         np.nan,
     )
 
-    feature_columns = get_feature_columns(timeframe)
-    data[feature_columns] = data[feature_columns].replace([np.inf, -np.inf], np.nan)
+    data[BASE_FEATURES] = data[BASE_FEATURES].replace([np.inf, -np.inf], np.nan)
     return data
 
 
@@ -289,8 +238,8 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
             f"{symbol} ({timeframe}) has {len(frame)} bars; at least {MIN_HISTORY_ROWS} are required."
         )
 
-    features = get_feature_columns(timeframe)
-    engineered = build_features(frame, timeframe)
+    features = list(BASE_FEATURES)
+    engineered = build_features(frame)
     data = engineered.dropna(subset=features + ["target_pct_change"]).copy()
     data["target_direction"] = data["target_direction"].astype(int)
 
