@@ -11,7 +11,7 @@
 Bu projede Borsa İstanbul (BIST 100) hisseleri için günlük fiyat yönü tahmini yapan bir
 veritabanı–makine öğrenmesi uygulaması geliştirilmiştir. Yahoo Finance üzerinden çekilen
 günlük OHLCV verileri PostgreSQL 16 veritabanına kaydedilmekte, model eğitimi için veriler
-doğrudan SQL sorgularıyla veritabanından okunmaktadır. 26 teknik gösterge üzerinden
+doğrudan SQL sorgularıyla veritabanından okunmaktadır. 10 teknik gösterge üzerinden
 `RandomForestClassifier` eğitilmiş; accuracy, precision, recall ve F1-score değerleri
 `model_runs` tablosuna yazılmıştır. Üretilen tahmin `predictions` tablosuna kaydedilmekte ve
 Flask tabanlı web arayüzünde grafik, metrik ve geçmiş tahminler olarak gösterilmektedir.
@@ -25,7 +25,7 @@ yabancı anahtarla bağlıdır. Tahminlerin model koşularıyla tutarlı olması
 anahtar ile garanti edilir. Gerçekleşen kapanış fiyatı da tahmin kaydında saklanır.
 
 Test sonuçları günlük yön tahmininin rastgele tahmine yakın olduğunu göstermektedir
-(accuracy yaklaşık %51, F1 yaklaşık %50). Projenin asıl amacı yüksek başarı elde etmek değil,
+(accuracy yaklaşık %53, F1 yaklaşık %51). Projenin asıl amacı yüksek başarı elde etmek değil,
 veritabanı ile makine öğrenmesi arasındaki iki yönlü veri akışını uçtan uca göstermektir.
 
 ## 1. Giriş
@@ -187,6 +187,9 @@ ORDER BY timestamp ASC;
 ```
 
 Bu sorgu `backend/data_loader.py` içindeki `load_ohlcv_frame()` fonksiyonunda çalıştırılır.
+Veri çekilirken `auto_adjust=True` kullanılır; yani temettü ve bölünme düzeltmeleri fiyatlara
+yansıtılır. Sonraki senkronizasyonlarda son 7 gün tekrar çekilir; böylece Yahoo Finance'in
+geriye dönük bar düzeltmeleri de yakalanır.
 
 ### 4.2 `INSERT ... ON CONFLICT` (UPSERT) Nedir?
 
@@ -218,7 +221,7 @@ aynı hisse takip listesine ikinci kez eklenmez.
 
 Eksik OHLC satırları, sıfır/negatif kapanışlar ve yinelenen zaman damgaları temizlenir.
 Hacim eksikse 0 kabul edilir. Günlük barlar borsanın yerel takvim tarihine göre `00:00 UTC`'ye
-sabitlenir. Ardından 26 teknik gösterge hesaplanır ve ilk ısınma satırları atılır.
+sabitlenir. Ardından 10 teknik gösterge hesaplanır ve ilk ısınma satırları atılır.
 
 ### 4.4 Algoritma, Eğitim ve Test
 
@@ -232,8 +235,9 @@ kümesinden gelir.
 
 Tahmin `predictions`, metrikler `model_runs` tablosuna yazılır. Flask API bu kayıtları okur;
 arayüz son kapanış, yön, güven, F1 skoru, grafik ve geçmiş tahminleri gösterir. Bir sonraki
-senkronizasyonda gerçekleşen getiri `actual_pct_change`, gerçekleşen kapanış ise
-`actual_close` alanına yazılır. Böylece geçmiş tahmin, OHLCV kaydı silinse bile gerçekleşen
+senkronizasyonda `backfill_actual_changes` her tahmin için base barını ve ondan sonraki ilk
+barı SQL ile okur; gerçekleşen getiriyi Python'da hesaplayıp `actual_pct_change` ve
+`actual_close` alanlarına yazar. Böylece geçmiş tahmin, OHLCV kaydı silinse bile gerçekleşen
 fiyatı korur.
 
 ## 5. Uygulama ve Kurulum
@@ -299,22 +303,21 @@ koleksiyonu ile elle denenebilir: [`postman_collection.json`](postman_collection
 
 ### 6.1 Özellikler
 
-Toplam **26 özellik** kullanılmıştır:
+Toplam **10 özellik** kullanılmıştır:
 
 | Grup | Özellikler | Formül / açıklama |
 |---|---|---|
-| Geçmiş getiriler | `ret_1`, `ret_2`, `ret_3`, `ret_5`, `ret_10` | `close.pct_change(n)` |
-| Log getiri | `log_ret_1` | `ln(close_t / close_{t-1})` |
-| SMA oranları | `sma_5_ratio`, `sma_10_ratio`, `sma_20_ratio`, `sma_50_ratio` | `close / SMA(n) - 1` |
-| EMA oranları | `ema_12_ratio`, `ema_26_ratio`, `ema_spread` | `close / EMA(n) - 1`, `(EMA12 - EMA26) / close` |
+| Geçmiş getiriler | `ret_1`, `ret_5`, `ret_10` | `close.pct_change(n)` |
+| SMA oranları | `sma_5_ratio`, `sma_20_ratio` | `close / SMA(n) - 1` |
 | RSI | `rsi_14` | 14 periyotluk Wilder RSI, 0–100 |
-| MACD | `macd_norm`, `macd_signal_norm`, `macd_hist_norm` | MACD(12, 26, 9) / close |
-| Bollinger | `bb_width`, `bb_percent` | 20 günlük ±2σ bant genişliği ve `%B` |
-| Volatilite | `atr_pct`, `volatility_5`, `volatility_20` | ATR(14)/close ve getiri standart sapması |
-| Hacim | `volume_change`, `volume_sma_20_ratio` | Hacim değişimi ve 20 günlük hacim ortalamasına oran |
-| Mum yapısı | `hl_range`, `co_change` | `(high-low)/close`, `(close-open)/open` |
+| MACD | `macd_hist_norm` | `(MACD - sinyal) / close` |
+| Bollinger | `bb_percent` | `(close - alt bant) / (üst bant - alt bant)` |
+| Volatilite | `atr_pct` | `ATR(14) / close` |
+| Hacim | `volume_sma_20_ratio` | `volume / 20 günlük hacim ortalaması` |
 
-Tüm göstergeler yalnızca geçmişe bakar; gelecekten veri sızıntısı yoktur.
+Tüm göstergeler yalnızca geçmişe bakar; gelecekten veri sızıntısı yoktur. Özellik sayısını
+10'da tuttum; amaç daha fazla gösterge eklemek yerine her özelliğin ne yaptığını açıklayabilmek
+ve modeli gereksiz karmaşıklıktan uzak tutmaktır.
 
 ### 6.2 Hedef Değişken
 
@@ -336,23 +339,29 @@ RandomForestClassifier(
 )
 ```
 
+`n_estimators=300` daha stabil bir topluluk modeli verir; `max_depth=8` ve
+`min_samples_leaf=5` aşırı öğrenmeyi sınırlar. `class_weight="balanced"` up/down
+sınıflarındaki dengesizliği azaltmak için kullanılmıştır. `NEUTRAL_CONFIDENCE_MAX = 0.55`
+ise %55'in altındaki güvenleri "neutral" göstermek için seçilmiş bir eşiktir; kesin bir
+bilimsel sınır değil, arayüzde temkinli göstermek için kullanılan bir tercihtir.
+
 ### 6.4 Metrikler ve Yorum
 
 Örnek çalıştırmalarda test sonuçları:
 
 | Metrik | Yaklaşık değer |
 |---|---|
-| Accuracy | 0.51 |
-| Precision | 0.50 |
-| Recall | 0.51 |
-| F1-score | 0.50 |
+| Accuracy | 0.53 |
+| Precision | 0.54 |
+| Recall | 0.50 |
+| F1-score | 0.51 |
 
 | Sembol | Accuracy | F1-score |
 |---|---|---|
-| XU100.IS | 0.5449 | 0.5204 |
-| ASELS.IS | 0.5433 | 0.5693 |
-| THYAO.IS | 0.5402 | 0.4482 |
-| AKBNK.IS | 0.4909 | 0.4930 |
+| XU100.IS | 0.5466 | 0.5353 |
+| ASELS.IS | 0.5529 | 0.5852 |
+| THYAO.IS | 0.5349 | 0.4160 |
+| AKBNK.IS | 0.5050 | 0.5060 |
 
 - **Accuracy** = doğru tahmin / toplam tahmin.
 - **Precision** = "Up" denildiğinde bunların ne kadarı gerçekten "Up"?
@@ -362,7 +371,7 @@ RandomForestClassifier(
 Sınıflar dengesiz olduğunda F1, accuracy'den daha bilgilendiricidir. Arayüzde ana metrik
 olarak **F1** gösterilir; accuracy veritabanında saklanır.
 
-İkili yön tahmininde rastgele baseline **%50**'dir. Elde edilen ~%51 accuracy, modelin
+İkili yön tahmininde rastgele baseline **%50**'dir. Elde edilen ~%53 accuracy, modelin
 rastgele tahminden belirgin biçimde iyi olmadığını gösterir. Günlük fiyat hareketleri büyük
 ölçüde rastgele yürüyüşe yakındır ve tek bir kronolojik ayrım şansa açıktır. Bu bir
 başarısızlık değil, problemin doğasıdır; projenin asıl katkısı uçtan uca entegrasyondur.
