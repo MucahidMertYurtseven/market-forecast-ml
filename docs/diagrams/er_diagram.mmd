@@ -1,0 +1,70 @@
+erDiagram
+    assets ||--o{ ohlcv_data : "1:N"
+    assets ||--o{ model_runs : "1:N"
+    assets ||--o{ predictions : "1:N"
+    model_runs ||--o{ predictions : "1:N"
+    users ||--o{ user_watchlist : "1:N"
+
+    assets {
+        bigserial id PK
+        varchar symbol UK
+        varchar name
+        varchar asset_type
+        timestamptz created_at
+    }
+
+    ohlcv_data {
+        bigserial id PK
+        bigint asset_id FK
+        varchar timeframe
+        timestamptz timestamp
+        numeric open
+        numeric high
+        numeric low
+        numeric close
+        numeric volume
+    }
+
+    model_runs {
+        bigserial id PK
+        bigint asset_id FK
+        varchar timeframe
+        varchar algorithm
+        integer train_samples
+        integer test_samples
+        double accuracy
+        double precision_score
+        double recall_score
+        double f1_score
+        jsonb hyperparameters
+        jsonb feature_columns
+        timestamptz trained_at
+    }
+
+    predictions {
+        bigserial id PK
+        bigint model_run_id FK
+        bigint asset_id FK
+        varchar timeframe
+        timestamptz base_timestamp
+        timestamptz target_timestamp
+        smallint predicted_direction
+        double direction_probability
+        double probability_up
+        double actual_pct_change
+        numeric actual_close
+        timestamptz created_at
+    }
+
+    users {
+        bigserial id PK
+        varchar username UK
+        text password_hash
+        timestamptz created_at
+    }
+
+    user_watchlist {
+        bigint user_id PK, FK
+        varchar symbol PK, FK
+        timestamptz created_at
+    }

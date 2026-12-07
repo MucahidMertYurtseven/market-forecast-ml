@@ -1,0 +1,16 @@
+flowchart TD
+    S([Başla]) --> L{Giriş yapıldı mı?}
+    L -- Hayır --> LOGIN[/login/] --> L
+    L -- Evet --> SEL[Sembol seç]
+    SEL --> LOAD[Kayıtlı veriyi yükle<br/>GET /api/market-data<br/>GET /api/predictions]
+    LOAD --> UI[Grafik ve tahminleri göster]
+    UI --> ACT{Sync & forecast?}
+    ACT -- Hayır --> E([Bitti])
+    ACT -- Evet --> YF[yfinance'ten OHLCV indir]
+    YF --> UPS[PostgreSQL'e UPSERT]
+    UPS --> BF[actual_close / actual_pct_change backfill]
+    BF --> FE[Feature engineering]
+    FE --> SPLIT[Kronolojik %80/%20]
+    SPLIT --> TRAIN[RandomForestClassifier eğit + test]
+    TRAIN --> SAVE[model_runs + predictions<br/>DB'ye yaz]
+    SAVE --> LOAD

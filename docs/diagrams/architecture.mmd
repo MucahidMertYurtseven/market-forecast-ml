@@ -1,0 +1,12 @@
+flowchart LR
+    B["Tarayıcı<br/>HTML + CSS + JavaScript<br/>PNG grafik"] -->|"HTTP :5000"| R["Flask REST API"]
+    R --> A["Oturum / Watchlist"]
+    R --> P["ML Pipeline<br/>RandomForestClassifier"]
+    R --> G["Grafik<br/>matplotlib"]
+    G -->|"PNG"| B
+    R --> L["Data Loader<br/>yfinance"]
+    L -->|"HTTPS"| Y[("Yahoo Finance")]
+    L -->|"INSERT ... ON CONFLICT"| DB[("PostgreSQL 16<br/>assets, ohlcv_data,<br/>model_runs, predictions,<br/>users, user_watchlist")]
+    P -->|"SELECT OHLCV"| DB
+    P -->|"INSERT model_runs<br/>UPSERT predictions"| DB
+    R -->|"SELECT"| DB
