@@ -4,9 +4,10 @@ import logging
 from contextlib import contextmanager
 
 import psycopg2
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import RealDictCursor, execute_values
 
 from config import SCHEMA_PATH, SEED_PATH, get_db_config
+from market_universe import BIST100_ASSETS
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +69,31 @@ def ensure_demo_user() -> None:
     logger.info("Created demo user '%s'.", DEMO_USERNAME)
 
 
+def ensure_reference_assets() -> None:
+    """Insert the complete BIST100 universe so watchlist foreign keys resolve."""
+    records = [
+        (asset.symbol, asset.name, asset.asset_type) for asset in BIST100_ASSETS
+    ]
+    with get_cursor(commit=True) as cursor:
+        execute_values(
+            cursor,
+            """
+            INSERT INTO assets (symbol, name, asset_type)
+            VALUES %s
+            ON CONFLICT (symbol) DO UPDATE SET
+                name = EXCLUDED.name,
+                asset_type = EXCLUDED.asset_type;
+            """,
+            records,
+            page_size=200,
+        )
+    logger.info("Ensured %s BIST100 assets exist.", len(records))
+
+
 def ensure_schema(include_seed: bool = True) -> None:
-    """Create tables/indexes if missing and seed starter assets idempotently."""
+    """Create tables/indexes, ensure BIST100 assets, and seed demo records."""
     execute_sql_file(SCHEMA_PATH)
+    ensure_reference_assets()
     if include_seed and SEED_PATH.exists():
         execute_sql_file(SEED_PATH)
     ensure_demo_user()

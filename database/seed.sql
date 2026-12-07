@@ -1,10 +1,7 @@
--- Idempotent starter assets used for demos and smoke tests.
--- BIST100 is reviewed quarterly; keep this list aligned with backend/market_universe.py.
+-- Starter BIST100 assets for demos and smoke tests.
+-- The full 101-symbol universe is inserted from backend/market_universe.py
+-- when the application starts, so watchlist references always resolve.
 
--- Remove the retired non-BIST demo assets (cascades to their bars and predictions).
-DELETE FROM assets WHERE symbol IN ('AAPL', 'BTC-USD', 'GC=F');
-
--- Seed a small starter set for demos and smoke tests.
 INSERT INTO assets (symbol, name, asset_type) VALUES
     ('XU100.IS', 'BIST 100 Index',   'index'),
     ('ASELS.IS', 'Aselsan',          'stock'),
