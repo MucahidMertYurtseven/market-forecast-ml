@@ -1,33 +1,16 @@
-"""Feature engineering and dual Random Forest training pipeline."""
+"""Feature engineering and Random Forest classification pipeline."""
 
 import argparse
 import json
 import logging
-import re
-from datetime import datetime, timezone
-from pathlib import Path
 
-import joblib
 import numpy as np
 import pandas as pd
 from psycopg2.extras import Json
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-from sklearn.metrics import (
-    accuracy_score,
-    f1_score,
-    mean_absolute_error,
-    mean_squared_error,
-    precision_score,
-    r2_score,
-    recall_score,
-)
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 
-from config import MODEL_DIR
-from data_loader import (
-    get_asset_by_symbol,
-    load_ohlcv_frame,
-    validate_timeframe,
-)
+from data_loader import get_asset_by_symbol, load_ohlcv_frame, validate_timeframe
 from db import get_cursor
 from errors import InsufficientDataError, NotFoundError
 from market_calendar import next_target_timestamp
@@ -54,14 +37,6 @@ CLASSIFIER_PARAMS = {
     "max_depth": 8,
     "min_samples_leaf": 5,
     "class_weight": "balanced",
-    "random_state": RANDOM_STATE,
-    "n_jobs": -1,
-}
-
-REGRESSOR_PARAMS = {
-    "n_estimators": 300,
-    "max_depth": 10,
-    "min_samples_leaf": 5,
     "random_state": RANDOM_STATE,
     "n_jobs": -1,
 }
@@ -94,6 +69,7 @@ BASE_FEATURES = [
     "hl_range",
     "co_change",
 ]
+
 
 def get_feature_columns(timeframe: str = "1d") -> list[str]:
     return list(BASE_FEATURES)
@@ -220,33 +196,6 @@ def _evaluate_classifier(y_true, y_pred) -> dict:
     }
 
 
-def _evaluate_regressor(y_true, y_pred) -> dict:
-    return {
-        "rmse": _finite(np.sqrt(mean_squared_error(y_true, y_pred))),
-        "mae": _finite(mean_absolute_error(y_true, y_pred)),
-        "r2_score": _finite(r2_score(y_true, y_pred)),
-    }
-
-
-def _model_filename(symbol: str, timeframe: str, task: str) -> str:
-    safe_symbol = re.sub(r"[^A-Za-z0-9]+", "_", symbol).strip("_")
-    return f"{safe_symbol}_{timeframe}_{task}.pkl"
-
-
-def _save_artifact(path: Path, model, symbol: str, timeframe: str, task: str, features: list[str]):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    bundle = {
-        "model": model,
-        "features": features,
-        "symbol": symbol,
-        "timeframe": timeframe,
-        "task": task,
-        "saved_at": datetime.now(timezone.utc).isoformat(),
-    }
-    joblib.dump(bundle, path)
-    return path
-
-
 def _persist_results(
     asset_id: int,
     timeframe: str,
@@ -254,18 +203,14 @@ def _persist_results(
     features: list[str],
     train_samples: int,
     test_samples: int,
-    classifier_path: Path,
-    regressor_path: Path,
     base_timestamp: pd.Timestamp,
     target_timestamp: pd.Timestamp,
     direction: int,
     direction_probability: float,
     probability_up: float,
-    predicted_pct_change: float,
 ) -> tuple[dict, dict]:
     hyperparameters = {
         "classifier": CLASSIFIER_PARAMS,
-        "regressor": REGRESSOR_PARAMS,
         "train_ratio": TRAIN_RATIO,
         "random_state": RANDOM_STATE,
     }
@@ -275,29 +220,23 @@ def _persist_results(
             INSERT INTO model_runs (
                 asset_id, timeframe, algorithm, train_samples, test_samples,
                 accuracy, precision_score, recall_score, f1_score,
-                rmse, mae, r2_score, hyperparameters, feature_columns,
-                classification_model_path, regression_model_path
+                hyperparameters, feature_columns
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id, trained_at;
             """,
             (
                 asset_id,
                 timeframe,
-                "RandomForest",
+                "RandomForestClassifier",
                 train_samples,
                 test_samples,
                 metrics["accuracy"],
                 metrics["precision"],
                 metrics["recall"],
                 metrics["f1_score"],
-                metrics["rmse"],
-                metrics["mae"],
-                metrics["r2_score"],
                 Json(hyperparameters),
                 Json(features),
-                str(classifier_path),
-                str(regressor_path),
             ),
         )
         model_run = cursor.fetchone()
@@ -306,10 +245,9 @@ def _persist_results(
             """
             INSERT INTO predictions (
                 model_run_id, asset_id, timeframe, base_timestamp, target_timestamp,
-                predicted_direction, direction_probability, probability_up,
-                predicted_pct_change
+                predicted_direction, direction_probability, probability_up
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (asset_id, timeframe, base_timestamp)
             DO UPDATE SET
                 model_run_id = EXCLUDED.model_run_id,
@@ -317,7 +255,6 @@ def _persist_results(
                 predicted_direction = EXCLUDED.predicted_direction,
                 direction_probability = EXCLUDED.direction_probability,
                 probability_up = EXCLUDED.probability_up,
-                predicted_pct_change = EXCLUDED.predicted_pct_change,
                 created_at = NOW()
             RETURNING id, created_at;
             """,
@@ -330,7 +267,6 @@ def _persist_results(
                 direction,
                 direction_probability,
                 probability_up,
-                predicted_pct_change,
             ),
         )
         prediction = cursor.fetchone()
@@ -339,7 +275,7 @@ def _persist_results(
 
 
 def train_and_predict(symbol: str, timeframe: str) -> dict:
-    """Train classification/regression models and persist the next-period forecast."""
+    """Train the classifier and persist the next-period forecast."""
     symbol = validate_bist100_symbol(symbol)
     timeframe = validate_timeframe(timeframe)
 
@@ -377,25 +313,15 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
     x_test = test[features].to_numpy(dtype=float)
     y_train_direction = train["target_direction"].to_numpy(dtype=int)
     y_test_direction = test["target_direction"].to_numpy(dtype=int)
-    y_train_return = train["target_pct_change"].to_numpy(dtype=float)
-    y_test_return = test["target_pct_change"].to_numpy(dtype=float)
 
     classifier = RandomForestClassifier(**CLASSIFIER_PARAMS)
     classifier.fit(x_train, y_train_direction)
-    classifier_metrics = _evaluate_classifier(
-        y_test_direction, classifier.predict(x_test)
-    )
-
-    regressor = RandomForestRegressor(**REGRESSOR_PARAMS)
-    regressor.fit(x_train, y_train_return)
-    regressor_metrics = _evaluate_regressor(y_test_return, regressor.predict(x_test))
+    metrics = _evaluate_classifier(y_test_direction, classifier.predict(x_test))
 
     # Refit on all labeled rows for the freshest possible forecast. Reported metrics
     # continue to come from the untouched chronological holdout.
     final_classifier = RandomForestClassifier(**CLASSIFIER_PARAMS)
     final_classifier.fit(data[features].to_numpy(dtype=float), data["target_direction"])
-    final_regressor = RandomForestRegressor(**REGRESSOR_PARAMS)
-    final_regressor.fit(data[features].to_numpy(dtype=float), data["target_pct_change"])
 
     valid_features = engineered[features].dropna()
     if valid_features.empty:
@@ -410,35 +336,15 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
     class_list = list(final_classifier.classes_)
     probability_up = float(probabilities[class_list.index(1)]) if 1 in class_list else 0.0
     direction_probability = (
-        float(probabilities[class_list.index(direction)]) if direction in class_list else float(max(probabilities))
+        float(probabilities[class_list.index(direction)])
+        if direction in class_list
+        else float(max(probabilities))
     )
-    predicted_pct_change = float(final_regressor.predict(latest_values)[0])
     target_timestamp = next_target_timestamp(
-        symbol,
         timeframe,
         base_timestamp,
-        frame=frame,
     )
 
-    model_dir = Path(MODEL_DIR)
-    classifier_path = _save_artifact(
-        model_dir / _model_filename(symbol, timeframe, "classification"),
-        final_classifier,
-        symbol,
-        timeframe,
-        "classification",
-        features,
-    )
-    regressor_path = _save_artifact(
-        model_dir / _model_filename(symbol, timeframe, "regression"),
-        final_regressor,
-        symbol,
-        timeframe,
-        "regression",
-        features,
-    )
-
-    metrics = {**classifier_metrics, **regressor_metrics}
     model_run, prediction = _persist_results(
         asset_id=asset["id"],
         timeframe=timeframe,
@@ -446,14 +352,11 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
         features=features,
         train_samples=len(train),
         test_samples=len(test),
-        classifier_path=classifier_path,
-        regressor_path=regressor_path,
         base_timestamp=base_timestamp,
         target_timestamp=target_timestamp,
         direction=direction,
         direction_probability=direction_probability,
         probability_up=probability_up,
-        predicted_pct_change=predicted_pct_change,
     )
 
     result = {
@@ -465,21 +368,14 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
         },
         "model_run": {
             "id": model_run["id"],
-            "algorithm": "RandomForest",
+            "algorithm": "RandomForestClassifier",
             "accuracy": metrics["accuracy"],
             "precision": metrics["precision"],
             "recall": metrics["recall"],
             "f1_score": metrics["f1_score"],
-            "rmse": metrics["rmse"],
-            "mae": metrics["mae"],
-            "r2_score": metrics["r2_score"],
             "train_samples": len(train),
             "test_samples": len(test),
             "trained_at": model_run["trained_at"].isoformat(),
-            "model_paths": {
-                "classification": str(classifier_path),
-                "regression": str(regressor_path),
-            },
         },
         "prediction": {
             "id": prediction["id"],
@@ -491,25 +387,22 @@ def train_and_predict(symbol: str, timeframe: str) -> dict:
             "direction_label": direction_label(direction, direction_probability),
             "direction_probability": direction_probability,
             "probability_up": probability_up,
-            "predicted_pct_change": predicted_pct_change,
-            "predicted_pct_change_percent": predicted_pct_change * 100.0,
             "created_at": prediction["created_at"].isoformat(),
         },
     }
     logger.info(
-        "Trained %s %s: accuracy=%s f1=%s rmse=%s",
+        "Trained %s %s: accuracy=%s f1=%s",
         symbol,
         timeframe,
         metrics["accuracy"],
         metrics["f1_score"],
-        metrics["rmse"],
     )
     return result
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Train Random Forest models and persist a forecast."
+        description="Train a Random Forest classifier and persist a forecast."
     )
     parser.add_argument("--symbol", required=True, help="BIST100 ticker, e.g. THYAO.IS or XU100.IS")
     parser.add_argument("--timeframe", default="1d", choices=("1d",))

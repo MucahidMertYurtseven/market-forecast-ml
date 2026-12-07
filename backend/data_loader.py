@@ -13,7 +13,7 @@ from psycopg2.extras import RealDictCursor, execute_values
 
 from config import SUPPORTED_TIMEFRAMES
 from db import get_connection, get_cursor
-from errors import DataNotFoundError, NotFoundError, UpstreamDataError, ValidationError
+from errors import DataNotFoundError, UpstreamDataError, ValidationError
 from market_universe import get_asset_spec, validate_bist100_symbol
 
 logger = logging.getLogger(__name__)
@@ -21,10 +21,7 @@ logger = logging.getLogger(__name__)
 OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
 FULL_PERIODS = {"1d": "10y"}
 SYNC_OVERLAP = {"1d": timedelta(days=7)}
-SYMBOL_PATTERN = re.compile(r"^[A-Z0-9^=.\-]{1,20}$")
-
-CRYPTO_QUOTES = ("-USD", "-EUR", "-GBP", "-TRY", "-BTC", "-ETH")
-INDEX_PREFIXES = ("^",)
+SYMBOL_PATTERN = re.compile(r"^[A-Z0-9.]{1,20}$")
 
 
 def normalize_symbol(symbol: str) -> str:
@@ -34,7 +31,7 @@ def normalize_symbol(symbol: str) -> str:
     normalized = symbol.strip().upper()
     if not SYMBOL_PATTERN.fullmatch(normalized):
         raise ValidationError(
-            "symbol contains invalid characters. Use letters, digits and . - = ^ only."
+            "symbol contains invalid characters. Use letters, digits and dots only."
         )
     return normalized
 
@@ -45,20 +42,6 @@ def validate_timeframe(timeframe: str) -> str:
             f"timeframe must be one of: {', '.join(SUPPORTED_TIMEFRAMES)}."
         )
     return timeframe
-
-
-def infer_asset_type(symbol: str) -> str:
-    """Infer a coarse asset class from a Yahoo Finance ticker."""
-    symbol = symbol.upper()
-    if symbol.endswith(CRYPTO_QUOTES):
-        return "crypto"
-    if symbol.endswith("=F"):
-        return "commodity"
-    if symbol.endswith("=X"):
-        return "forex"
-    if symbol.startswith(INDEX_PREFIXES):
-        return "index"
-    return "stock"
 
 
 def _flatten_columns(frame: pd.DataFrame) -> pd.DataFrame:
@@ -205,16 +188,6 @@ def load_ohlcv_frame(asset_id: int, timeframe: str, limit: int | None = None) ->
     return frame
 
 
-def load_ohlcv(symbol: str, timeframe: str, limit: int | None = None) -> tuple[dict, pd.DataFrame]:
-    """Resolve an asset by ticker and load its OHLCV frame."""
-    symbol = validate_bist100_symbol(symbol)
-    timeframe = validate_timeframe(timeframe)
-    asset = get_asset_by_symbol(symbol)
-    if asset is None:
-        raise NotFoundError(f"Asset {symbol.upper()} is not registered. Sync it first.")
-    return asset, load_ohlcv_frame(asset["id"], timeframe, limit=limit)
-
-
 def _upsert_ohlcv(cursor, asset_id: int, timeframe: str, frame: pd.DataFrame) -> int:
     records = []
     for timestamp, row in frame.iterrows():
@@ -278,13 +251,14 @@ def backfill_actual_changes(cursor, asset_id: int, timeframe: str) -> int:
                 ORDER BY candidate.timestamp ASC
                 LIMIT 1
             ) next_bar ON TRUE
-            WHERE p.actual_pct_change IS NULL
+            WHERE (p.actual_pct_change IS NULL OR p.actual_close IS NULL)
               AND p.asset_id = %s
               AND p.timeframe = %s
               AND (base_bar.close <> 0)
         )
         UPDATE predictions AS p
         SET actual_pct_change = (candidates.next_close / candidates.base_close) - 1,
+            actual_close = candidates.next_close,
             target_timestamp = candidates.next_timestamp
         FROM candidates
         WHERE p.id = candidates.id;

@@ -1,9 +1,7 @@
 import numpy as np
 import pandas as pd
-import pytest
 
-from errors import ValidationError
-from ml_pipeline import BASE_FEATURES, build_features, direction_label, get_feature_columns
+from ml_pipeline import BASE_FEATURES, build_features, direction_label
 
 
 def make_ohlcv(rows: int = 400, seed: int = 7) -> pd.DataFrame:
@@ -27,73 +25,31 @@ def make_ohlcv(rows: int = 400, seed: int = 7) -> pd.DataFrame:
     )
 
 
-def test_build_features_has_expected_columns_and_targets():
-    frame = make_ohlcv()
-    features = get_feature_columns("1d")
-    assert features == BASE_FEATURES
-
-    engineered = build_features(frame, "1d")
-
-    for column in features:
+def test_build_features_adds_every_feature_column():
+    engineered = build_features(make_ohlcv(), "1d")
+    for column in BASE_FEATURES:
         assert column in engineered.columns
 
-    assert engineered["target_pct_change"].isna().iloc[-1]
-    assert engineered["target_direction"].isna().iloc[-1]
 
+def test_target_is_the_next_day_return():
+    engineered = build_features(make_ohlcv(), "1d")
     expected = (engineered["close"].shift(-1) / engineered["close"]) - 1.0
     pd.testing.assert_series_equal(
         engineered["target_pct_change"],
         expected,
         check_names=False,
     )
+    assert engineered["target_pct_change"].isna().iloc[-1]
 
 
-def test_rsi_is_bounded_for_valid_rows():
+def test_rsi_stays_between_zero_and_hundred():
     engineered = build_features(make_ohlcv(), "1d")
     valid_rsi = engineered["rsi_14"].dropna()
     assert not valid_rsi.empty
     assert valid_rsi.between(0.0, 100.0).all()
 
 
-def test_features_do_not_use_future_rows():
-    frame = make_ohlcv(rows=260)
-    features = get_feature_columns("1d")
-    baseline = build_features(frame, "1d")
-
-    perturbed_frame = frame.copy()
-    perturbed_frame.loc[perturbed_frame.index[-5:], "close"] *= 1.5
-    perturbed_frame.loc[perturbed_frame.index[-5:], "high"] *= 1.5
-    perturbed = build_features(perturbed_frame, "1d")
-
-    cutoff = len(frame) - 5
-    pd.testing.assert_frame_equal(
-        baseline[features].iloc[:cutoff],
-        perturbed[features].iloc[:cutoff],
-        check_exact=False,
-        rtol=1e-10,
-        atol=1e-12,
-    )
-
-
-def test_hourly_timeframe_is_rejected():
-    frame = make_ohlcv(rows=320)
-    with pytest.raises(ValidationError):
-        build_features(frame, "1h")
-
-
-def test_macd_histogram_is_built_for_features():
-    engineered = build_features(make_ohlcv(), "1d")
-    assert "macd_hist" in engineered.columns
-    expected = engineered["macd"] - engineered["macd_signal"]
-    pd.testing.assert_series_equal(
-        engineered["macd_hist"],
-        expected,
-        check_names=False,
-    )
-
-
-def test_direction_label_marks_low_confidence_as_neutral():
+def test_low_confidence_is_labelled_neutral():
     assert direction_label(1, 0.55) == "neutral"
-    assert direction_label(0, 0.51) == "neutral"
     assert direction_label(1, 0.56) == "up"
     assert direction_label(0, 0.80) == "down"

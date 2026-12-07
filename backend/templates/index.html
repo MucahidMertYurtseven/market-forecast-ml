@@ -22,18 +22,17 @@
   <main class="app-shell">
     <div class="workspace-head">
       <form id="forecast-form" class="search-form" autocomplete="off">
-        <div class="symbol-search" id="symbol-search">
+        <div class="symbol-search">
           <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="11" cy="11" r="7"></circle>
             <path d="m20 20-3.2-3.2"></path>
           </svg>
           <label class="sr-only" for="symbol-input">Search BIST100 stocks</label>
-          <input id="symbol-input" name="symbol" type="text" value="XU100.IS"
+          <input id="symbol-input" name="symbol" type="text" value="XU100"
+                 list="symbol-options"
                  placeholder="Search a BIST100 stock"
-                 role="combobox" aria-autocomplete="list" aria-expanded="false"
-                 aria-controls="symbol-suggestions"
                  autocomplete="off" spellcheck="false" maxlength="32" required>
-          <div id="symbol-suggestions" class="suggestions" role="listbox" hidden></div>
+          <datalist id="symbol-options"></datalist>
         </div>
 
         <button id="active-bookmark" class="bookmark-toggle" type="button" aria-pressed="false">
@@ -56,11 +55,11 @@
 
     <div class="chart-region">
       <div class="chart-head">
-        <h2 id="chart-title">XU100.IS</h2>
+        <h2 id="chart-title">XU100</h2>
         <span class="chart-note">Daily · Last 365 trading days</span>
       </div>
       <div class="chart-wrap price-wrap">
-        <canvas id="price-chart" role="img" aria-label="Daily close price line chart"></canvas>
+        <img id="price-chart" alt="Daily close price line chart" hidden>
         <div id="chart-empty" class="empty-state">Run a sync to load price history.</div>
       </div>
     </div>
@@ -79,12 +78,12 @@
       <div class="metric">
         <span class="metric-label">Confidence</span>
         <strong id="kpi-confidence" class="metric-value">—</strong>
-        <span id="kpi-confidence-meta" class="metric-meta">Neutral at or below 55%</span>
+        <span id="kpi-confidence-meta" class="metric-meta"></span>
       </div>
       <div class="metric">
-        <span class="metric-label">Accuracy</span>
-        <strong id="kpi-accuracy" class="metric-value">—</strong>
-        <span id="kpi-accuracy-meta" class="metric-meta">Test accuracy</span>
+        <span class="metric-label">F1 Score</span>
+        <strong id="kpi-f1" class="metric-value">—</strong>
+        <span id="kpi-f1-meta" class="metric-meta"></span>
       </div>
     </section>
 
@@ -127,10 +126,11 @@
               <th>Direction</th>
               <th>Confidence</th>
               <th>Created</th>
+              <th>Actual Close</th>
             </tr>
           </thead>
           <tbody id="history-body">
-            <tr><td colspan="5" class="table-empty">No predictions yet.</td></tr>
+            <tr><td colspan="6" class="table-empty">No predictions yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -142,7 +142,6 @@
     <span>Data: Yahoo Finance (yfinance)</span>
   </footer>
 
-  <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>

@@ -21,8 +21,6 @@ DB_NAME = os.getenv("DB_NAME", "market_forecast_db")
 DB_USER = os.getenv("DB_USER", "postgres")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 
-MODEL_DIR = Path(os.getenv("MODEL_DIR", str(BASE_DIR / "models")))
-
 SCHEMA_PATH = Path(os.getenv("SCHEMA_PATH", str(PROJECT_ROOT / "database" / "schema.sql")))
 SEED_PATH = Path(os.getenv("SEED_PATH", str(PROJECT_ROOT / "database" / "seed.sql")))
 

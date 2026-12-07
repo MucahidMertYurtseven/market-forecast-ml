@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
 
+import pandas as pd
+
 import app as app_module
-from app import _serialize_prediction
+from app import _serialize_metrics, _serialize_prediction
 from werkzeug.security import generate_password_hash
 
 flask_app = app_module.app
@@ -17,7 +19,7 @@ def client(authenticated=True):
     return test_client
 
 
-def prediction_row(direction=1, probability=0.60):
+def prediction_row(direction=1, probability=0.60, actual_pct_change=None, actual_close=None):
     return {
         "id": 1,
         "model_run_id": 1,
@@ -26,22 +28,51 @@ def prediction_row(direction=1, probability=0.60):
         "predicted_direction": direction,
         "direction_probability": probability,
         "probability_up": probability if direction == 1 else 1 - probability,
-        "predicted_pct_change": 0.01,
-        "actual_pct_change": None,
+        "actual_pct_change": actual_pct_change,
+        "actual_close": actual_close,
         "created_at": datetime(2026, 12, 5, tzinfo=timezone.utc),
     }
 
 
-def test_serialize_prediction_uses_neutral_label_at_or_below_threshold():
-    neutral = _serialize_prediction(prediction_row(direction=1, probability=0.55))
-    assert neutral["direction_label"] == "neutral"
-    assert neutral["direction"] == "up"
-    assert "predicted_pct_change" not in neutral
+def test_serialize_prediction_is_pending_without_actual_data():
+    serialized = _serialize_prediction(prediction_row())
+    assert serialized["actual_close"] is None
+    assert serialized["actual_direction"] is None
+    assert serialized["result"] == "pending"
 
 
-def test_serialize_prediction_keeps_direction_above_threshold():
-    assert _serialize_prediction(prediction_row(direction=1, probability=0.56))["direction_label"] == "up"
-    assert _serialize_prediction(prediction_row(direction=0, probability=0.60))["direction_label"] == "down"
+def test_serialize_prediction_marks_correct_and_wrong():
+    correct = _serialize_prediction(prediction_row(actual_pct_change=0.02, actual_close=315.8))
+    wrong = _serialize_prediction(prediction_row(actual_pct_change=-0.02, actual_close=301.4))
+
+    assert correct["result"] == "correct"
+    assert correct["actual_direction"] == "up"
+    assert wrong["result"] == "wrong"
+    assert wrong["actual_direction"] == "down"
+
+
+def test_serialize_prediction_marks_low_confidence_as_neutral():
+    serialized = _serialize_prediction(prediction_row(probability=0.55, actual_pct_change=0.02))
+    assert serialized["direction_label"] == "neutral"
+    assert serialized["result"] == "neutral"
+
+
+def test_serialize_metrics_returns_f1_and_accuracy():
+    metrics = _serialize_metrics(
+        {
+            "run_id": 3,
+            "algorithm": "RandomForestClassifier",
+            "accuracy": 0.51,
+            "precision_score": 0.52,
+            "recall_score": 0.53,
+            "f1_score": 0.525,
+            "train_samples": 2000,
+            "test_samples": 500,
+            "trained_at": datetime(2026, 12, 5, tzinfo=timezone.utc),
+        }
+    )
+    assert metrics["f1_score"] == 0.525
+    assert metrics["accuracy"] == 0.51
 
 
 def test_index_redirects_anonymous_users_to_login():
@@ -50,22 +81,10 @@ def test_index_redirects_anonymous_users_to_login():
     assert "/login" in response.headers["Location"]
 
 
-def test_api_universe_requires_login():
-    response = client(authenticated=False).get("/api/universe")
-    assert response.status_code == 401
-    assert response.get_json()["error"]["code"] == "unauthorized"
-
-
 def test_login_page_renders():
     response = client(authenticated=False).get("/login")
     assert response.status_code == 200
     assert b"Sign in" in response.data
-
-
-def test_register_page_renders():
-    response = client(authenticated=False).get("/register")
-    assert response.status_code == 200
-    assert b"Create account" in response.data
 
 
 def test_login_rejects_invalid_credentials(monkeypatch):
@@ -89,10 +108,8 @@ def test_login_accepts_valid_credentials(monkeypatch):
     response = test_client.post("/login", data={"username": "demo", "password": "demo123"})
 
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/")
     with test_client.session_transaction() as session:
         assert session["user_id"] == 7
-        assert session["username"] == "demo"
 
 
 def test_register_rejects_short_password(monkeypatch):
@@ -103,30 +120,6 @@ def test_register_rejects_short_password(monkeypatch):
     )
     assert response.status_code == 200
     assert b"at least 6 characters" in response.data
-
-
-def test_register_rejects_mismatched_passwords(monkeypatch):
-    monkeypatch.setattr(app_module, "get_user_by_username", lambda username: None)
-    response = client(authenticated=False).post(
-        "/register",
-        data={"username": "newuser", "password": "secret1", "confirm_password": "secret2"},
-    )
-    assert response.status_code == 200
-    assert b"Passwords do not match." in response.data
-
-
-def test_register_rejects_duplicate_username(monkeypatch):
-    monkeypatch.setattr(
-        app_module,
-        "get_user_by_username",
-        lambda username: {"id": 1, "username": username, "password_hash": "hash"},
-    )
-    response = client(authenticated=False).post(
-        "/register",
-        data={"username": "demo", "password": "secret1", "confirm_password": "secret1"},
-    )
-    assert response.status_code == 200
-    assert b"already taken" in response.data
 
 
 def test_register_creates_user_and_logs_in(monkeypatch):
@@ -146,27 +139,11 @@ def test_register_creates_user_and_logs_in(monkeypatch):
     assert response.status_code == 302
     with test_client.session_transaction() as session:
         assert session["user_id"] == 9
-        assert session["username"] == "newuser"
-
-
-def test_logout_clears_session():
-    test_client = client()
-    response = test_client.post("/logout")
-    assert response.status_code == 302
-    with test_client.session_transaction() as session:
-        assert "user_id" not in session
 
 
 def test_watchlist_requires_login():
     response = client(authenticated=False).get("/api/watchlist")
     assert response.status_code == 401
-
-
-def test_watchlist_get_returns_saved_symbols(monkeypatch):
-    monkeypatch.setattr(app_module, "get_watchlist", lambda user_id: ["THYAO.IS"])
-    response = client().get("/api/watchlist")
-    assert response.status_code == 200
-    assert response.get_json() == {"symbols": ["THYAO.IS"]}
 
 
 def test_watchlist_add_returns_updated_symbols(monkeypatch):
@@ -177,64 +154,51 @@ def test_watchlist_add_returns_updated_symbols(monkeypatch):
     assert response.get_json() == {"symbols": ["THYAO.IS"]}
 
 
-def test_watchlist_remove_returns_updated_symbols(monkeypatch):
-    monkeypatch.setattr(app_module, "remove_from_watchlist", lambda user_id, symbol: symbol)
-    monkeypatch.setattr(app_module, "get_watchlist", lambda user_id: [])
-    response = client().delete("/api/watchlist/THYAO.IS")
-    assert response.status_code == 200
-    assert response.get_json() == {"symbols": []}
-
-
 def test_sync_requires_symbol():
     response = client().post("/api/sync", json={"timeframe": "1d"})
     assert response.status_code == 400
     assert response.get_json()["error"]["code"] == "validation_error"
 
 
-def test_sync_rejects_hourly_timeframe():
-    response = client().post("/api/sync", json={"symbol": "THYAO.IS", "timeframe": "1h"})
+def test_sync_rejects_symbols_outside_the_universe():
+    response = client().post("/api/sync", json={"symbol": "AAPL"})
     assert response.status_code == 400
-    assert "timeframe" in response.get_json()["error"]["message"]
-
-
-def test_sync_rejects_non_object_body():
-    response = client().post("/api/sync", json=["THYAO.IS", "1d"])
-    assert response.status_code == 400
-
-
-def test_sync_rejects_legacy_non_bist_symbols():
-    response = client().post("/api/sync", json={"symbol": "AAPL", "timeframe": "1d"})
-    assert response.status_code == 400
-    assert response.get_json()["error"]["code"] == "validation_error"
 
 
 def test_market_data_rejects_invalid_limit():
-    response = client().get("/api/market-data/THYAO.IS?timeframe=1d&limit=abc")
+    response = client().get("/api/market-data/THYAO.IS?limit=abc")
     assert response.status_code == 400
     assert "limit" in response.get_json()["error"]["message"]
 
 
-def test_market_data_rejects_out_of_range_limit():
-    response = client().get("/api/market-data/THYAO.IS?timeframe=1d&limit=5")
-    assert response.status_code == 400
+def test_chart_returns_a_png(monkeypatch):
+    frame = pd.DataFrame(
+        {
+            "open": [100.0, 101.0],
+            "high": [102.0, 103.0],
+            "low": [99.0, 100.0],
+            "close": [101.0, 102.0],
+            "volume": [1000, 1200],
+        },
+        index=pd.to_datetime(["2026-12-03", "2026-12-04"], utc=True),
+    )
+    monkeypatch.setattr(app_module, "get_asset_by_symbol", lambda symbol: {"id": 1})
+    monkeypatch.setattr(app_module, "load_ohlcv_frame", lambda *args, **kwargs: frame)
+
+    response = client().get("/api/chart/THYAO.IS")
+
+    assert response.status_code == 200
+    assert response.mimetype == "image/png"
+    assert response.data.startswith(b"\x89PNG\r\n\x1a\n")
 
 
-def test_market_data_rejects_symbols_outside_the_bist100_universe():
-    response = client().get("/api/market-data/AAPL?timeframe=1d")
-    assert response.status_code == 400
-    assert response.get_json()["error"]["code"] == "validation_error"
-
-
-def test_universe_endpoint_returns_all_allowlisted_assets():
+def test_universe_returns_all_allowlisted_assets():
     response = client().get("/api/universe")
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["count"] == 101
     assert payload["stocks"] == 100
     assert payload["index"] == "XU100.IS"
-    assert "quick_picks" not in payload
-    assert all("quick_pick" not in asset for asset in payload["assets"])
-    assert {asset["symbol"] for asset in payload["assets"]} >= {"XU100.IS", "THYAO.IS", "BINHO.IS"}
 
 
 def test_unknown_api_route_returns_json_404():

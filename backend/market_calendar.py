@@ -29,10 +29,8 @@ def next_daily_target(base_timestamp) -> pd.Timestamp:
 
 
 def next_target_timestamp(
-    symbol: str,
     timeframe: str,
     base_timestamp,
-    frame: pd.DataFrame | None = None,
 ) -> pd.Timestamp:
     """Resolve the next expected daily bar for a BIST100 asset."""
     if timeframe != "1d":

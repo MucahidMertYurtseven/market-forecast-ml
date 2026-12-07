@@ -223,65 +223,6 @@ h2 {
   box-shadow: 0 0 0 3px rgba(228, 228, 231, 0.07);
 }
 
-/* Autocomplete */
-
-.suggestions {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 8px);
-  left: 0;
-  right: 0;
-  max-height: 302px;
-  padding: 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.82);
-  overflow-y: auto;
-}
-
-.suggestion {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 14px;
-  width: 100%;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--text);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.suggestion:hover,
-.suggestion.active {
-  background: var(--surface-raised);
-}
-
-.suggestion-symbol {
-  flex: 0 0 auto;
-  font-size: 0.79rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.suggestion-name {
-  overflow: hidden;
-  color: var(--faint);
-  font-size: 0.71rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.suggestion-empty {
-  padding: 12px;
-  color: var(--faint);
-  font-size: 0.76rem;
-}
-
 /* Header actions */
 
 .bookmark-toggle {
@@ -421,9 +362,15 @@ h2 {
   height: 360px;
 }
 
-.chart-wrap canvas {
+.chart-wrap img {
+  display: block;
   width: 100% !important;
   height: 100% !important;
+  object-fit: contain;
+}
+
+.chart-wrap img[hidden] {
+  display: none;
 }
 
 .empty-state {
@@ -795,6 +742,30 @@ tbody tr:hover td {
   padding: 26px 10px;
   color: var(--faint);
   text-align: center;
+}
+
+.actual-close {
+  font-weight: 600;
+}
+
+.actual-close.correct {
+  color: var(--up);
+}
+
+.actual-close.wrong {
+  color: var(--down);
+}
+
+.actual-close.up {
+  color: var(--up);
+}
+
+.actual-close.down {
+  color: var(--down);
+}
+
+.actual-close.pending {
+  color: var(--faintest);
 }
 
 .badge {

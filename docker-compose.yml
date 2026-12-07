@@ -27,7 +27,6 @@ services:
     environment:
       DB_HOST: postgres_db
       DB_PORT: 5432
-      MODEL_DIR: /app/models
       SCHEMA_PATH: /app/database/schema.sql
       SEED_PATH: /app/database/seed.sql
     ports:
@@ -35,11 +34,9 @@ services:
     volumes:
       - ./backend:/app
       - ./database:/app/database:ro
-      - model_artifacts:/app/models
     depends_on:
       postgres_db:
         condition: service_healthy
 
 volumes:
   postgres_data:
-  model_artifacts:

@@ -1,12 +1,13 @@
 """Flask REST API and dashboard entry point."""
 
+import io
 import logging
 import math
 import os
 import re
 from datetime import datetime, timezone
 
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, jsonify, redirect, render_template, request, send_file, session, url_for
 from werkzeug.exceptions import HTTPException
 
 from auth import (
@@ -19,6 +20,7 @@ from auth import (
     remove_from_watchlist,
     verify_password,
 )
+from chart import render_price_chart
 from config import SECRET_KEY
 from data_loader import (
     get_asset_by_symbol,
@@ -72,20 +74,21 @@ def _asset_or_404(symbol: str) -> dict:
     return asset
 
 
-def _serialize_asset(row: dict) -> dict:
-    return {
-        "id": row["id"],
-        "symbol": row["symbol"],
-        "name": row["name"],
-        "asset_type": row["asset_type"],
-        "created_at": _iso(row.get("created_at")),
-        "latest_timestamp": _iso(row.get("latest_daily")),
-    }
-
-
 def _serialize_prediction(row: dict) -> dict:
     direction = int(row["predicted_direction"])
     confidence = _num(row["direction_probability"])
+    label = direction_label(direction, confidence if confidence is not None else 0.0)
+    actual_change = _num(row.get("actual_pct_change"))
+
+    actual_direction = None
+    result = "pending"
+    if actual_change is not None:
+        actual_direction = "up" if actual_change > 0 else "down"
+        if label == "neutral":
+            result = "neutral"
+        else:
+            result = "correct" if (actual_change > 0) == (direction == 1) else "wrong"
+
     return {
         "id": row["id"],
         "model_run_id": row["model_run_id"],
@@ -93,11 +96,13 @@ def _serialize_prediction(row: dict) -> dict:
         "target_timestamp": _iso(row["target_timestamp"]),
         "predicted_direction": direction,
         "direction": "up" if direction == 1 else "down",
-        "direction_label": direction_label(
-            direction, confidence if confidence is not None else 0.0
-        ),
+        "direction_label": label,
         "direction_probability": confidence,
         "probability_up": _num(row["probability_up"]),
+        "actual_close": _num(row.get("actual_close")),
+        "actual_pct_change": actual_change,
+        "actual_direction": actual_direction,
+        "result": result,
         "created_at": _iso(row["created_at"]),
     }
 
@@ -107,6 +112,9 @@ def _serialize_metrics(row: dict) -> dict:
         "model_run_id": row.get("run_id"),
         "algorithm": row["algorithm"],
         "accuracy": _num(row.get("accuracy")),
+        "precision": _num(row.get("precision_score")),
+        "recall": _num(row.get("recall_score")),
+        "f1_score": _num(row.get("f1_score")),
         "train_samples": row.get("train_samples"),
         "test_samples": row.get("test_samples"),
         "trained_at": _iso(row.get("trained_at")),
@@ -120,8 +128,7 @@ def _latest_prediction(asset_id: int, timeframe: str) -> dict | None:
             SELECT p.*,
                    m.id AS run_id,
                    m.algorithm, m.accuracy, m.precision_score, m.recall_score,
-                   m.f1_score, m.rmse, m.mae, m.r2_score, m.train_samples,
-                   m.test_samples, m.trained_at
+                   m.f1_score, m.train_samples, m.test_samples, m.trained_at
             FROM predictions p
             JOIN model_runs m ON m.id = p.model_run_id
             WHERE p.asset_id = %s AND p.timeframe = %s
@@ -252,26 +259,6 @@ def health():
     )
 
 
-@app.get("/api/assets")
-@login_required
-def list_assets():
-    with get_cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT a.id, a.symbol, a.name, a.asset_type, a.created_at,
-                   (SELECT MAX(o.timestamp) FROM ohlcv_data o
-                    WHERE o.asset_id = a.id AND o.timeframe = '1d') AS latest_daily
-            FROM assets a
-            WHERE a.symbol = ANY(%s)
-            ORDER BY a.symbol ASC;
-            """,
-            (list(BIST100_SYMBOLS),),
-        )
-        rows = cursor.fetchall()
-
-    return jsonify({"assets": [_serialize_asset(row) for row in rows]})
-
-
 @app.get("/api/universe")
 @login_required
 def universe():
@@ -373,6 +360,23 @@ def market_data(symbol: str):
     )
 
 
+@app.get("/api/chart/<symbol>")
+@login_required
+def price_chart(symbol: str):
+    symbol = validate_bist100_symbol(symbol)
+    timeframe = validate_timeframe(request.args.get("timeframe", "1d"))
+    asset = _asset_or_404(symbol)
+
+    frame = load_ohlcv_frame(asset["id"], timeframe, limit=365)
+    if frame.empty:
+        raise NotFoundError(
+            f"No {timeframe} data for {symbol}. Run POST /api/sync first."
+        )
+
+    image = render_price_chart(frame)
+    return send_file(io.BytesIO(image), mimetype="image/png", max_age=0)
+
+
 @app.get("/api/predictions/<symbol>")
 @login_required
 def predictions(symbol: str):
@@ -389,10 +393,10 @@ def predictions(symbol: str):
     with get_cursor() as cursor:
         cursor.execute(
             """
-            SELECT *
-            FROM predictions
-            WHERE asset_id = %s AND timeframe = %s
-            ORDER BY created_at DESC, id DESC
+            SELECT p.*
+            FROM predictions p
+            WHERE p.asset_id = %s AND p.timeframe = %s
+            ORDER BY p.created_at DESC, p.id DESC
             LIMIT 20;
             """,
             (asset["id"], timeframe),
