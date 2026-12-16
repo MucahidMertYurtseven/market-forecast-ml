@@ -50,13 +50,11 @@ sonraki işlem gününün yönünü (`Up` / `Down` / `Neutral`) tahmin eden web 
 │   ├── ml_pipeline.py         # Özellikler, model eğitimi ve tahmin
 │   ├── chart.py               # matplotlib ile fiyat grafiği
 │   ├── templates/             # HTML şablonları
-│   ├── static/                # CSS ve JavaScript
-│   └── tests/                 # pytest testleri
+│   └── static/                # CSS ve JavaScript
 ├── database/
 │   ├── schema.sql             # Tablolar, indeksler ve kısıtlar
 │   └── seed.sql               # Başlangıç varlık kayıtları
 ├── docs/
-│   ├── report.md              # Proje raporu
 │   ├── postman_collection.json
 │   ├── api_testing.md
 │   └── diagrams/              # Mermaid kaynakları ve PNG çıktıları
@@ -90,23 +88,12 @@ Docker dışında Python veya PostgreSQL kurmanıza gerek yoktur.
 4. **Tahmin üretin:** Bir sembol seçip **Sync & forecast** butonuna basın. İlk senkronizasyon
    geçmiş veriyi indirdiği için 20–60 saniye sürebilir.
 
-## Testler
-
-```bash
-docker compose run --rm flask_app pytest -q
-```
-
-Testler; giriş/kayıt, takip listesi, sembol doğrulama, hedef tarih hesabı, özellik
-mühendisliği, JSON serileştirme ve veritabanı kısıtlarını kapsar. Veritabanı testleri
-transaction açıp `ROLLBACK` yaptığı için geliştirme verisini değiştirmez.
-
 API isteklerini Postman ile denemek için
 [`docs/postman_collection.json`](docs/postman_collection.json) dosyasını içe aktarın.
 Ayrıntılar: [`docs/api_testing.md`](docs/api_testing.md).
 
 ## Dokümantasyon
 
-- [Proje raporu](docs/report.md)
 - [Mimari diyagram](docs/diagrams/architecture.png)
 - [ER diyagramı](docs/diagrams/er_diagram.png)
 - [Uçtan uca iş akışı](docs/diagrams/workflow.png)

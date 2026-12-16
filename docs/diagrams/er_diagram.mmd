@@ -1,70 +1,97 @@
-erDiagram
-    assets ||--o{ ohlcv_data : "1:N"
-    assets ||--o{ model_runs : "1:N"
-    assets ||--o{ predictions : "1:N"
-    model_runs ||--o{ predictions : "1:N"
-    users ||--o{ user_watchlist : "1:N"
+%% Chen-style ER diagram (entities: rectangles, relationships: diamonds, attributes: ovals)
+flowchart TB
+    users[users]
+    assets[assets]
+    ohlcv[ohlcv_data]
+    model_runs[model_runs]
+    predictions[predictions]
+    watchlist[user_watchlist]
 
-    assets {
-        bigserial id PK
-        varchar symbol UK
-        varchar name
-        varchar asset_type
-        timestamptz created_at
-    }
+    users ---|1| r_owns{sağlar}
+    r_owns ---|N| watchlist
 
-    ohlcv_data {
-        bigserial id PK
-        bigint asset_id FK
-        varchar timeframe
-        timestamptz timestamp
-        numeric open
-        numeric high
-        numeric low
-        numeric close
-        numeric volume
-    }
+    assets ---|1| r_tracks{takip edilir}
+    r_tracks ---|N| watchlist
 
-    model_runs {
-        bigserial id PK
-        bigint asset_id FK
-        varchar timeframe
-        varchar algorithm
-        integer train_samples
-        integer test_samples
-        double accuracy
-        double precision_score
-        double recall_score
-        double f1_score
-        jsonb hyperparameters
-        jsonb feature_columns
-        timestamptz trained_at
-    }
+    assets ---|1| r_contains{içerir}
+    r_contains ---|N| ohlcv
 
-    predictions {
-        bigserial id PK
-        bigint model_run_id FK
-        bigint asset_id FK
-        varchar timeframe
-        timestamptz base_timestamp
-        timestamptz target_timestamp
-        smallint predicted_direction
-        double direction_probability
-        double probability_up
-        double actual_pct_change
-        numeric actual_close
-        timestamptz created_at
-    }
+    assets ---|1| r_trains{eğitilir}
+    r_trains ---|N| model_runs
 
-    users {
-        bigserial id PK
-        varchar username UK
-        text password_hash
-        timestamptz created_at
-    }
+    model_runs ---|1| r_produces{üretir}
+    r_produces ---|N| predictions
 
-    user_watchlist {
-        bigint user_id PK, FK
-        varchar symbol PK, FK
-        timestamptz created_at
-    }
+    assets ---|1| r_owns_pred{aittir}
+    r_owns_pred ---|N| predictions
+
+    subgraph assets_attrs [assets attributes]
+      a_id([id PK])
+      a_symbol([symbol UK])
+      a_name([name])
+      a_type([asset_type])
+      a_created([created_at])
+    end
+
+    subgraph ohlcv_attrs [ohlcv_data attributes]
+      o_id([id PK])
+      o_asset([asset_id FK])
+      o_tf([timeframe])
+      o_ts([timestamp])
+      o_open([open])
+      o_high([high])
+      o_low([low])
+      o_close([close])
+      o_vol([volume])
+    end
+
+    subgraph mr_attrs [model_runs attributes]
+      m_id([id PK])
+      m_asset([asset_id FK])
+      m_tf([timeframe])
+      m_alg([algorithm])
+      m_train([train_samples])
+      m_test([test_samples])
+      m_acc([accuracy])
+      m_prec([precision_score])
+      m_rec([recall_score])
+      m_f1([f1_score])
+      m_hp([hyperparameters])
+      m_feat([feature_columns])
+      m_tr([trained_at])
+    end
+
+    subgraph pr_attrs [predictions attributes]
+      p_id([id PK])
+      p_run([model_run_id FK])
+      p_asset([asset_id FK])
+      p_tf([timeframe])
+      p_base([base_timestamp])
+      p_target([target_timestamp])
+      p_dir([predicted_direction])
+      p_prob([direction_probability])
+      p_up([probability_up])
+      p_pct([actual_pct_change])
+      p_close([actual_close])
+      p_created([created_at])
+    end
+
+    subgraph u_attrs [users attributes]
+      u_id([id PK])
+      u_name([username UK])
+      u_hash([password_hash])
+      u_created([created_at])
+    end
+
+    subgraph w_attrs [user_watchlist attributes]
+      w_uid([user_id PK, FK])
+      w_symbol([symbol PK, FK])
+      w_created([created_at])
+    end
+
+    users -.-> u_attrs
+    assets -.-> assets_attrs
+    ohlcv -.-> ohlcv_attrs
+    model_runs -.-> mr_attrs
+    predictions -.-> pr_attrs
+    watchlist -.-> w_attrs
