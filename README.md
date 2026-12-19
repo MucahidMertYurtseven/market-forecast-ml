@@ -101,5 +101,5 @@ Ayrıntılar: [`docs/api_testing.md`](docs/api_testing.md).
 ## Demo ve Yayın
 
 - **GitHub:** <https://github.com/MucahidMertYurtseven/market-forecast-ml>
-- **Demo videosu:** yayınlandığında buraya eklenecek.
+- **Demo videosu:** <https://youtu.be/TfqF6u5lV_c?si=Aori6rlrLlh9DXRU>
 - **Medium yazısı:** <https://medium.com/@mucahidyurtseven/postgresql-ve-random-forest-ile-bist-100-y%C3%B6n-tahmin-sistemi-cb6ec453f52e?sharedUserId=mucahidyurtseven>
